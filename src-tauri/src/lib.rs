@@ -768,6 +768,8 @@ async fn search_youtube(query: String) -> Result<Vec<SearchItem>, String> {
             "--print",
             "uploader",
             "--no-playlist",
+            "--encoding",
+            "utf-8",
         ])
         .output()
         .map_err(|e| format!("yt-dlp 执行失败: {}", e))?;
@@ -777,7 +779,8 @@ async fn search_youtube(query: String) -> Result<Vec<SearchItem>, String> {
         return Err(format!("yt-dlp 搜索错误: {}", err));
     }
 
-    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stdout = String::from_utf8(output.stdout)
+        .map_err(|e| format!("yt-dlp 输出不是有效的 UTF-8: {}", e))?;
     let lines: Vec<&str> = stdout.lines().collect();
     let mut items = Vec::new();
     let mut i = 0;
