@@ -1,0 +1,37 @@
+[package]
+name = "comnyang"
+version = "0.1.0"
+description = "Comnyang - 像素猫桌面宠物"
+authors = ["jun"]
+edition = "2021"
+
+[lib]
+name = "comnyang_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["macos-private-api", "tray-icon"] }
+tauri-plugin-opener = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+keytap = "0.4.0"
+
+# ===== macOS 专属依赖（Windows/Linux 上不编译）=====
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = { version = "0.6.4", features = ["objc2-proc-macros"] }
+objc2-foundation = "0.3.2"
+objc2-app-kit = "0.3.2"
+tauri-nspanel = { git = "https://github.com/ahkohd/tauri-nspanel", branch = "v2.1" }
+
+# ===== Windows 专属依赖 =====
+[target.'cfg(windows)'.dependencies]
+winreg = "0.52"
+windows-sys = { version = "0.59", features = [
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_Foundation",
+] }
+

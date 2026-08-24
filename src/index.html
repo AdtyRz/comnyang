@@ -1,0 +1,452 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Desktop Pet</title>
+  <style>
+    @font-face {
+      font-family: "ArkPixel12";
+      src: url("./assets/ark-pixel-12px-proportional-latin.ttf") format("truetype");
+      font-display: swap;
+    }
+    @font-face {
+      font-family: "ArkPixel12CN";
+      src: url("./assets/ark-pixel-12px-proportional-zh_cn.ttf") format("truetype");
+      font-display: swap;
+    }
+    .font-pixel {
+      font-family: "ArkPixel12CN", "ArkPixel12", "Monaco", "Menlo", "Courier New", monospace;
+    }
+    :root {
+      --jelly-stiff: 0.12;
+      --jelly-damp: 0.8;
+      --jelly-max-offset: 40px;
+      --jelly-max-stretch: 0.3;
+    }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: transparent;
+      overflow: hidden;
+      width: 100%;
+      height: 100%;
+    }
+    #pet-wrapper {
+      position: fixed;
+      top: 96px;
+      left: calc(50% - 64px);
+      width: 128px;
+      height: 128px;
+      transform-origin: center center;
+      z-index: 50;
+      pointer-events: none;
+    }
+    #pet {
+      width: 128px;
+      height: 128px;
+      image-rendering: pixelated;
+      cursor: grab;
+      transform-origin: center center;
+      transition: none;
+      pointer-events: auto;
+    }
+    #pet:active { cursor: grabbing; }
+
+    body.water-active #pet {
+      animation: water-gulp 0.55s ease-out;
+      filter: drop-shadow(0 0 5px rgba(90, 180, 255, 0.65)) brightness(1.06);
+    }
+    @keyframes water-gulp {
+      0% { transform: scale(1); }
+      30% { transform: scale(1.14) translateY(-4px); }
+      55% { transform: scale(0.94); }
+      100% { transform: scale(1); }
+    }
+
+    body.pet-idle #pet { animation: idle-breathe 2.4s ease-in-out infinite; }
+    body.pet-blink #pet { animation: idle-blink 0.16s ease-in-out; }
+    body.pet-sleep #pet { animation: sleep-breathe 3.2s ease-in-out infinite; }
+    body.pet-typing #pet { animation: typing-hop 0.18s ease-out; }
+    @keyframes idle-breathe { 0%,100% { transform: translateY(0) scaleY(1); } 50% { transform: translateY(-1px) scaleY(1.015); } }
+    @keyframes idle-blink { 0%,100% { transform: scaleY(1); } 45%,65% { transform: scaleY(0.86); } }
+    @keyframes sleep-breathe { 0%,100% { transform: translateY(1px) scaleY(0.96); } 50% { transform: translateY(2px) scaleY(0.985); } }
+
+    @keyframes pet-click-jelly {
+      0% { transform: translateY(0) scale(1) scaleY(1); }
+      10% { transform: translateY(5px) scale(1.2) scaleY(0.8); }
+      30% { transform: translateY(-13px) scale(1) scaleY(1) rotate(5deg); }
+      50% { transform: translateY(0) scale(1) rotate(0); }
+      55% { transform: translateY(0) scaleX(1.1) scaleY(0.9) rotate(0); }
+      70% { transform: translateY(-4px) scaleX(1) scaleY(1) rotate(0); }
+      80% { transform: translateY(0) scaleX(1) scaleY(1) rotate(0); }
+      85% { transform: translateY(0) scaleX(1.05) scaleY(0.95) rotate(0); }
+      100% { transform: translateY(0) scaleX(1) scaleY(1); }
+    }
+    body #pet.click-jelly { animation: pet-click-jelly 0.9s ease 1; }
+
+    #toast {
+      position: fixed;
+      top: 22px;
+      left: 50%;
+      transform: translateX(-50%) translateY(-4px);
+      max-width: 260px;
+      padding: 6px 12px 5px;
+      font-size: 12px;
+      line-height: 1.4;
+      font-family: "ArkPixel12CN", "ArkPixel12", "Monaco", "Menlo", "Courier New", monospace;
+      font-weight: 700;
+      letter-spacing: 0.5px;
+      color: #fff;
+      background: #e63946;
+      border: 2px solid #b91c2c;
+      border-radius: 6px;
+      text-align: center;
+      box-shadow: 2px 2px 0 rgba(0, 0, 0, 0.55);
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.25s ease, transform 0.25s ease;
+      z-index: 99;
+    }
+    #toast::after {
+      content: "";
+      position: absolute;
+      top: 100%;
+      left: 50%;
+      margin-left: -6px;
+      border: 6px solid transparent;
+      border-top-color: #e63946;
+    }
+    #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+    body.pomodoro-active #toast { top: 54px; }
+    #toast.toast-extra-down { top: 42px; }
+
+    #pomodoro-display {
+      position: fixed;
+      top: 225px;
+      left: 50%;
+      transform: translateX(calc(-50% + 0px));
+      padding: 2px 10px;
+      font-family: "ArkPixel12CN", "ArkPixel12", -apple-system, "PingFang SC", sans-serif;
+      font-size: 13px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      color: #333;
+      text-align: center;
+      letter-spacing: 0;
+      background: transparent;
+      border-radius: 8px;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.18s ease;
+      box-sizing: border-box;
+      white-space: nowrap;
+      z-index: 80;
+    }
+    body.pomodoro-active #pomodoro-display { opacity: 1; }
+    body.pomodoro-paused #pomodoro-display { opacity: 0.48; }
+
+    .pomodoro-btn {
+      position: fixed;
+      top: 255px;
+      width: 24px;
+      height: 22px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 0;
+      font-family: "ArkPixel12CN", "ArkPixel12", -apple-system, "PingFang SC", sans-serif;
+      font-size: 11px;
+      line-height: 1;
+      color: #333;
+      background: rgba(255, 255, 255, 0.75);
+      border: 1px solid rgba(0, 0, 0, 0.18);
+      border-radius: 7px;
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
+      cursor: pointer;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.18s ease, background 0.15s ease;
+      z-index: 85;
+      box-sizing: border-box;
+    }
+    body.pomodoro-active .pomodoro-btn,
+    body.pomodoro-paused .pomodoro-btn { opacity: 1; pointer-events: auto; }
+    .pomodoro-btn:hover { background: rgba(255, 255, 255, 0.97); }
+    .pomodoro-btn:active { background: rgba(255, 255, 255, 0.85); }
+    #pomodoro-pause-btn { left: 50%; transform: translateX(calc(-50% - 14px)); }
+    #pomodoro-cancel-btn { left: 50%; transform: translateX(calc(-50% + 14px)); }
+
+    #quote {
+      position: fixed;
+      top: 22px;
+      left: 50%;
+      transform: translateX(-50%);
+      max-width: 300px;
+      padding: 6px 10px;
+      font-size: 12px;
+      line-height: 1.5;
+      font-family: "ArkPixel12CN", "ArkPixel12", "Monaco", "Menlo", "Courier New", monospace;
+      font-weight: 700;
+      letter-spacing: 0.3px;
+      color: #2d3e50;
+      background: rgba(255, 255, 255, 0.94);
+      border: 2px solid #7b8c9d;
+      border-radius: 8px;
+      text-align: center;
+      box-shadow: 2px 2px 0 rgba(0, 0, 0, 0.35);
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.3s ease;
+      z-index: 97;
+    }
+    #quote.show { opacity: 1; }
+    body.pomodoro-active #quote { top: 54px; }
+
+    #sleep-z {
+      position: fixed;
+      top: 92px;
+      right: 66px;
+      color: #4f78c8;
+      font-family: -apple-system, "PingFang SC", sans-serif;
+      font-size: 18px;
+      font-weight: 800;
+      line-height: 1;
+      opacity: 0;
+      transform: translate(2px, 5px) scale(0.7);
+      pointer-events: none;
+      transition: opacity 0.2s ease, transform 0.2s ease;
+      z-index: 75;
+    }
+    body.pet-sleep #sleep-z {
+      opacity: 0.88;
+      transform: translate(0, 0) scale(1);
+      animation: sleep-z 2.2s ease-in-out infinite;
+    }
+    @keyframes sleep-z {
+      0%,100% { transform: translate(0, 3px) scale(0.9); }
+      50% { transform: translate(4px, -2px) scale(1.08); }
+    }
+
+
+    #name-dialog {
+      position: fixed;
+      top: 180px;
+      left: 50%;
+      transform: translateX(-50%);
+      display: none;
+      align-items: center;
+      gap: 6px;
+      padding: 6px;
+      background: #fff;
+      border: 3px solid #2B2B2B;
+      border-radius: 14px;
+      box-shadow: 0 4px 20px rgba(0, 0, 0, 0.35);
+      font-family: "ArkPixel12CN", "ArkPixel12", -apple-system, "PingFang SC", sans-serif;
+      z-index: 200;
+    }
+    #name-dialog.open { display: flex; }
+    #name-dialog input {
+      width: 160px;
+      box-sizing: border-box;
+      padding: 6px 10px;
+      font-size: 14px;
+      font-family: "ArkPixel12CN", "ArkPixel12", -apple-system, "PingFang SC", sans-serif;
+      color: #333;
+      background: transparent;
+      border: none;
+      outline: none;
+      caret-color: #333;
+    }
+    #name-dialog .dialog-buttons { display: flex; gap: 6px; }
+    #name-dialog button {
+      width: 34px;
+      height: 34px;
+      padding: 0;
+      font-size: 13px;
+      font-family: "ArkPixel12CN", "ArkPixel12", -apple-system, "PingFang SC", sans-serif;
+      font-weight: 700;
+      color: #fff;
+      background: #111;
+      border: none;
+      border-radius: 6px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: background 0.15s ease, transform 0.1s ease;
+    }
+    #name-dialog button:hover { background: #333; }
+    #name-dialog button:active { transform: scale(0.94); }
+
+    /* 小猫选择弹窗：像素风格，中文品种名，7 品种网格。窗口高 305px，弹窗贴顶显示
+       （盖住小猫也没关系），保证 7 个按钮 + 关闭按钮完整可见。 */
+    /* 通用设置弹窗：复用名字输入框的像素风格（白底圆角 + 深色按钮） */
+    #settings-dialog {
+      position: fixed;
+      top: 130px;
+      left: 50%;
+      transform: translateX(-50%);
+      display: none;
+      align-items: center;
+      gap: 6px;
+      padding: 8px;
+      background: #fff;
+      border: 3px solid #2B2B2B;
+      border-radius: 14px;
+      box-shadow: 0 4px 20px rgba(0, 0, 0, 0.35);
+      font-family: "ArkPixel12CN", "ArkPixel12", -apple-system, "PingFang SC", sans-serif;
+      z-index: 205;
+    }
+    #settings-dialog.open { display: flex; flex-direction: column; gap: 6px; }
+    #settings-dialog .settings-row { display: flex; align-items: center; gap: 6px; }
+    #settings-dialog .settings-label {
+      font-size: 12px;
+      font-weight: 700;
+      color: #333;
+      white-space: nowrap;
+    }
+    #settings-dialog input {
+      width: 74px;
+      box-sizing: border-box;
+      padding: 5px 8px;
+      font-size: 14px;
+      font-family: "ArkPixel12CN", "ArkPixel12", -apple-system, "PingFang SC", sans-serif;
+      color: #333;
+      background: transparent;
+      border: 2px solid #2B2B2B;
+      border-radius: 8px;
+      outline: none;
+      text-align: center;
+      caret-color: #333;
+    }
+    #settings-dialog .settings-buttons { display: flex; gap: 6px; }
+    #settings-dialog button {
+      min-width: 34px;
+      height: 30px;
+      padding: 0 10px;
+      font-size: 12px;
+      font-family: "ArkPixel12CN", "ArkPixel12", -apple-system, "PingFang SC", sans-serif;
+      font-weight: 700;
+      color: #fff;
+      background: #111;
+      border: none;
+      border-radius: 6px;
+      cursor: pointer;
+      transition: background 0.15s ease, transform 0.1s ease;
+    }
+    #settings-dialog button:hover { background: #333; }
+    #settings-dialog button:active { transform: scale(0.94); }
+
+    #cat-dialog {
+      position: fixed;
+      top: 6px;
+      left: 50%;
+      transform: translateX(-50%);
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      gap: 5px;
+      padding: 7px;
+      background: rgba(20, 20, 24, 0.97);
+      border: 3px solid #2B2B2B;
+      border-radius: 10px;
+      box-shadow: 0 4px 20px rgba(0, 0, 0, 0.5);
+      font-family: "ArkPixel12CN", "ArkPixel12", -apple-system, "PingFang SC", sans-serif;
+      z-index: 210;
+      width: 176px;
+      box-sizing: border-box;
+    }
+    #cat-dialog.open { display: flex; }
+    #cat-dialog .cat-title {
+      color: #e6e6ec;
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 1px;
+      margin: 0;
+    }
+    #cat-dialog .cat-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 4px;
+      width: 100%;
+    }
+    #cat-dialog .cat-grid button {
+      padding: 3px 0;
+      font-size: 11px;
+      font-family: "ArkPixel12CN", "ArkPixel12", -apple-system, "PingFang SC", sans-serif;
+      color: #e6e6ec;
+      background: #2a2a30;
+      border: 2px solid #3a3a42;
+      border-radius: 6px;
+      cursor: pointer;
+      transition: background 0.15s ease, border-color 0.15s ease;
+    }
+    #cat-dialog .cat-grid button:hover { background: #3a3a44; border-color: #7bdfff; }
+    #cat-dialog .cat-grid button.cat-selected {
+      background: #1e4a6b;
+      border-color: #39d9ff;
+    }
+    #cat-dialog .cat-close {
+      width: 100%;
+      padding: 3px 0;
+      font-size: 11px;
+      font-family: "ArkPixel12CN", "ArkPixel12", -apple-system, "PingFang SC", sans-serif;
+      color: #a0a0a8;
+      background: transparent;
+      border: 1px solid #3a3a42;
+      border-radius: 6px;
+      cursor: pointer;
+    }
+    #cat-dialog .cat-close:hover { color: #e6e6ec; background: #2e2e36; }
+  </style>
+</head>
+<body>
+  <div id="pomodoro-display">25:00</div>
+  <button id="pomodoro-pause-btn" class="pomodoro-btn" title="暂停/继续" aria-label="暂停/继续">⏸</button>
+  <button id="pomodoro-cancel-btn" class="pomodoro-btn" title="取消" aria-label="取消">✕</button>
+  <div id="pet-wrapper">
+    <canvas id="pet"></canvas>
+  </div>
+  <div id="sleep-z" aria-hidden="true">Z</div>
+  <div id="toast"></div>
+  <div id="quote" aria-hidden="true"></div>
+
+  <!-- 名字输入弹窗：窗口顶边不动向下扩大，输入框固定在猫正下方 -->
+  <div id="name-dialog">
+    <input id="name-input" type="text" maxlength="10" placeholder="输入名字" autocomplete="off" />
+    <div class="dialog-buttons">
+      <button id="name-ok" class="primary">OK</button>
+      <button id="name-cancel">×</button>
+    </div>
+  </div>
+
+  <!-- 通用设置弹窗：拉伸/喝水设定间隔或毫升数（复用名字输入框像素风格） -->
+  <div id="settings-dialog">
+    <div class="settings-row" id="settings-row1">
+      <span class="settings-label" id="settings-label"></span>
+      <input id="settings-input" type="text" autocomplete="off" />
+      <span class="settings-label" id="settings-unit"></span>
+    </div>
+    <div class="settings-row" id="settings-row2" style="display:none">
+      <span class="settings-label">提醒间隔</span>
+      <input id="settings-input2" type="text" autocomplete="off" />
+      <span class="settings-label">分钟</span>
+    </div>
+    <div class="settings-buttons">
+      <button id="settings-ok">OK</button>
+      <button id="settings-cancel">×</button>
+    </div>
+  </div>
+
+  <!-- 小猫选择弹窗（中文）：右键菜单「更换小猫」打开，选择后 localStorage 持久化 -->
+  <div id="cat-dialog">
+    <div class="cat-title">选择你的小猫</div>
+    <div class="cat-grid"></div>
+    <button class="cat-close">关闭</button>
+  </div>
+
+  <script src="./cat-breeds.js"></script>
+  <script src="./earphone.js"></script>
+  <script src="./main.js"></script>
+</body>
+</html>
