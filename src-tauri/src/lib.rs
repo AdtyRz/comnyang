@@ -820,6 +820,8 @@ async fn get_video_title(url: String) -> Result<String, String> {
         .args([
             "--get-title",
             "--no-playlist",
+            "--encoding",
+            "utf-8",
             &full_url,
         ])
         .output()
@@ -830,7 +832,8 @@ async fn get_video_title(url: String) -> Result<String, String> {
         return Err(format!("yt-dlp 错误: {}", err));
     }
 
-    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stdout = String::from_utf8(output.stdout)
+        .map_err(|e| format!("yt-dlp 输出不是有效的 UTF-8: {}", e))?;
     let title = stdout
         .lines()
         .next()
@@ -874,6 +877,8 @@ async fn get_audio_stream(url: String) -> Result<AudioStream, String> {
             "--print",
             "duration",
             "--no-playlist",
+            "--encoding",
+            "utf-8",
             &full_url,
         ])
         .output()
@@ -884,7 +889,8 @@ async fn get_audio_stream(url: String) -> Result<AudioStream, String> {
         return Err(format!("yt-dlp 错误: {}", err));
     }
 
-    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stdout = String::from_utf8(output.stdout)
+        .map_err(|e| format!("yt-dlp 输出不是有效的 UTF-8: {}", e))?;
     let mut lines = stdout.lines();
     // yt-dlp --print 顺序：title | url | uploader | duration
     let title = lines.next().ok_or("未获取到标题")?.trim().to_string();
