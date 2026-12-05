@@ -653,6 +653,15 @@
               <button type="button" class="toggle" id="soundEnabled" role="switch" aria-checked="true" aria-label="Suara"></button>
             </div>
           </div>
+          <div class="row">
+            <div class="row-text">
+              <div class="row-label">Reaksi volume &amp; kecerahan</div>
+              <div class="row-help">Tampilkan persentase dan animasi kucing saat volume atau kecerahan layar berubah.</div>
+            </div>
+            <div class="row-control">
+              <button type="button" class="toggle" id="systemLevelEnabled" role="switch" aria-checked="true" aria-label="Reaksi volume dan kecerahan"></button>
+            </div>
+          </div>
         </div>
 
         <div class="card">
@@ -907,9 +916,10 @@
       catName: '',
       catBreed: '',
       notificationSound: 'meow',
+      systemLevelEnabled: true,
     };
 
-    const TOGGLES = ['alwaysOnTop', 'soundEnabled', 'lyricsEnabled', 'notificationsEnabled', 'quotesEnabled', 'autostart'];
+    const TOGGLES = ['alwaysOnTop', 'soundEnabled', 'lyricsEnabled', 'notificationsEnabled', 'quotesEnabled', 'systemLevelEnabled', 'autostart'];
     const NUMBERS = ['notificationSec', 'urgentSec', 'waterIntervalMin', 'waterAmountMl', 'waterGoalMl', 'stretchIntervalMin'];
     const HOURS = ['waterStartHour', 'waterEndHour'];
     const BREEDS = window.CAT_BREEDS || {};

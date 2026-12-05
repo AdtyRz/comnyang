@@ -497,6 +497,7 @@ dependencies = [
 name = "comnyang"
 version = "0.1.0"
 dependencies = [
+ "dbus",
  "gtk",
  "keytap",
  "objc2",

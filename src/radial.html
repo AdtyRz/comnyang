@@ -1,0 +1,622 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Menu Comnyang</title>
+<style>
+  @font-face {
+    font-family: "ArkPixel12";
+    src: url("./assets/ark-pixel-12px-proportional-latin.ttf") format("truetype");
+    font-display: swap;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: transparent;
+    user-select: none;
+    -webkit-user-select: none;
+    cursor: default;
+  }
+  #stage {
+    position: fixed;
+    inset: 0;
+    background: transparent;
+  }
+  /* Cahaya lembut di sekitar kucing; bukan kotak, ikut bentuk lingkaran. */
+  #halo {
+    position: absolute;
+    width: 190px;
+    height: 190px;
+    border-radius: 50%;
+    transform: translate(-50%, -50%) scale(0.85);
+    background: radial-gradient(circle,
+      rgba(255, 236, 187, 0.26) 0%,
+      rgba(255, 236, 187, 0.12) 46%,
+      rgba(255, 236, 187, 0) 72%);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.2s ease, transform 0.3s ease;
+  }
+  body.open #halo {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+    animation: halo-breathe 3.2s ease-in-out infinite;
+  }
+  @keyframes halo-breathe {
+    0%, 100% { opacity: 0.85; transform: translate(-50%, -50%) scale(1); }
+    50% { opacity: 1; transform: translate(-50%, -50%) scale(1.07); }
+  }
+
+  .action {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: var(--size, 50px);
+    height: var(--size, 50px);
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    opacity: 0;
+    cursor: pointer;
+    transform: translate(-50%, -50%) scale(0.28);
+    transition:
+      left 0.44s cubic-bezier(0.18, 0.86, 0.28, 1.08),
+      top 0.44s cubic-bezier(0.18, 0.86, 0.28, 1.08),
+      opacity 0.15s ease,
+      transform 0.3s cubic-bezier(0.2, 1.45, 0.4, 1);
+    transition-delay: calc(var(--i, 0) * 13ms);
+    -webkit-tap-highlight-color: transparent;
+    outline: none;
+    z-index: 10;
+  }
+  .action.in {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+  }
+  .action:hover, .action:focus-visible {
+    z-index: 900;
+  }
+  .puck {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 50%;
+    border: 2px solid #2d3e50;
+    background: var(--tint, #fff7e7);
+    box-shadow:
+      0 2px 0 rgba(45, 62, 80, 0.32),
+      inset 0 2px 0 rgba(255, 255, 255, 0.82);
+    transform: rotate(var(--tilt, 0deg));
+    transition:
+      transform 0.16s cubic-bezier(0.2, 1.7, 0.4, 1),
+      box-shadow 0.16s ease,
+      border-color 0.16s ease;
+  }
+  .action:hover .puck,
+  .action:focus-visible .puck {
+    transform: rotate(0deg) scale(1.12);
+    border-color: #1d2b38;
+    box-shadow:
+      0 4px 0 rgba(45, 62, 80, 0.3),
+      0 0 0 4px rgba(255, 246, 214, 0.42),
+      0 0 18px rgba(255, 202, 105, 0.5);
+  }
+  .action:active .puck {
+    transform: rotate(0deg) scale(0.96);
+  }
+  .puck img {
+    width: 20px;
+    height: 20px;
+    image-rendering: pixelated;
+    pointer-events: none;
+    -webkit-user-drag: none;
+  }
+  .badge {
+    position: absolute;
+    right: 1px;
+    top: 0;
+    width: 11px;
+    height: 11px;
+    border-radius: 50%;
+    background: #5aa85a;
+    border: 2px solid #2d3e50;
+    opacity: 0;
+    transform: scale(0.4);
+    transition: opacity 0.14s ease, transform 0.2s cubic-bezier(0.2, 1.6, 0.4, 1);
+  }
+  .action.is-on .badge {
+    opacity: 1;
+    transform: scale(1);
+  }
+
+  /* Satu label melayang; hanya tampil saat ikon ditunjuk/fokus. */
+  #tip {
+    position: fixed;
+    left: 0;
+    top: 0;
+    max-width: min(280px, calc(100vw - 24px));
+    padding: 3px 7px 2px;
+    border: 2px solid #2d3e50;
+    border-radius: 9px;
+    background: #fffaf0;
+    color: #243447;
+    font-family: "ArkPixel12", monospace;
+    font-size: 11px;
+    line-height: 1.18;
+    white-space: nowrap;
+    opacity: 0;
+    pointer-events: none;
+    transform: translateY(4px) scale(0.95);
+    transform-origin: 50% 0;
+    box-shadow: 0 2px 0 rgba(45, 62, 80, 0.3);
+    transition: opacity 0.11s ease, transform 0.15s cubic-bezier(0.2, 1.5, 0.4, 1);
+    z-index: 1000;
+  }
+  #tip.show {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  #tip.above {
+    transform-origin: 50% 100%;
+    transform: translateY(-4px) scale(0.95);
+  }
+  #tip.above.show {
+    transform: translateY(0) scale(1);
+  }
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="halo"></div>
+</div>
+<div id="tip" role="tooltip" aria-hidden="true"></div>
+<script>
+(() => {
+  const T = window.__TAURI__;
+  const invoke = T && T.core ? T.core.invoke : () => Promise.resolve();
+  const listen = T && T.event ? T.event.listen : () => Promise.resolve();
+
+  // Susunan sengaja tidak rapi: sudut, jarak, ukuran, dan kemiringan tiap
+  // ikon berbeda supaya terasa seperti lingkaran organik, bukan grid/kotak.
+  const ACTIONS = [
+    { id: 'water_reminder', icon: 'water',    label: 'Pengingat minum',        ang: -104, r: 112, size: 36, tilt: -7, tint: '#e9f5ff' },
+    { id: 'pomodoro',       icon: 'pomodoro', label: 'Pomodoro',               ang: -73,  r: 102, size: 33, tilt: 6,  tint: '#ffecea' },
+    { id: 'todo_stretch',   icon: 'stretch',  label: 'Istirahat & peregangan',ang: -42,  r: 120, size: 35, tilt: -4, tint: '#fff0f3' },
+    { id: 'choose_cat',     icon: 'cat',      label: 'Ganti kucing',           ang: -139, r: 106, size: 36, tilt: 7,  tint: '#fff3d9' },
+    { id: 'todo_name',      icon: 'name',     label: 'Beri nama',              ang: 179,  r: 116, size: 33, tilt: -8, tint: '#fff8dc' },
+    { id: 'music',          icon: 'music',    label: 'Musik',                  ang: -13,  r: 122, size: 35, tilt: 5,  tint: '#e9f6ff' },
+    { id: 'settings_panel', icon: 'settings', label: 'Panel pengaturan',       ang: 23,   r: 100, size: 38, tilt: -5, tint: '#eef1f4' },
+    { id: 'pin',            icon: 'pin',      label: 'Selalu di atas',         ang: 149,  r: 112, size: 32, tilt: 8,  tint: '#ffecea' },
+    { id: 'center',         icon: 'center',   label: 'Kembali ke tengah layar',ang: 116,  r: 119, size: 35, tilt: -3, tint: '#fff2df' },
+    { id: 'hide',           icon: 'hide',     label: 'Sembunyikan kucing',     ang: 77,   r: 104, size: 34, tilt: 6,  tint: '#ffecea' },
+    { id: 'quit',           icon: 'quit',     label: 'Keluar dari Comnyang',   ang: 46,   r: 118, size: 32, tilt: -7, tint: '#ffe9e7' },
+  ];
+
+  const stage = document.getElementById('stage');
+  const halo = document.getElementById('halo');
+  const tip = document.getElementById('tip');
+  let buttons = [];
+  let openedAt = 0;
+  let closing = false;
+  let currentPin = false;
+  let lastLayoutKey = '';
+  let lastLayoutAt = 0;
+
+  const rad = (deg) => (deg * Math.PI) / 180;
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+
+  function screenBounds(W, H, half) {
+    return { minX: half + 10, maxX: W - half - 10, minY: half + 10, maxY: H - half - 10 };
+  }
+
+  // Jarak maksimum dari kucing sebelum ikon keluar layar pada sudut itu.
+  function maxRadius(angle, cx, cy, W, H, half) {
+    const c = Math.cos(angle);
+    const s = Math.sin(angle);
+    const margin = 12;
+    let r = 4000;
+    if (c > 0.001) r = Math.min(r, (W - margin - half - cx) / c);
+    if (c < -0.001) r = Math.min(r, (margin + half - cx) / c);
+    if (s > 0.001) r = Math.min(r, (H - margin - half - cy) / s);
+    if (s < -0.001) r = Math.min(r, (margin + half - cy) / s);
+    return r;
+  }
+
+  // Cari busur layar yang benar-benar muat untuk lingkaran ikon. Saat
+  // kucing di tengah, busurnya penuh 360°. Saat di pojok, hanya sisi yang
+  // terlihat yang dipakai sehingga ikon tidak menumpuk di tepi layar.
+  function visibleArc(cx, cy, W, H) {
+    const steps = 720;
+    const stepAng = (Math.PI * 2) / steps;
+    const ok = new Array(steps);
+    let all = true;
+    for (let i = 0; i < steps; i++) {
+      const angle = -Math.PI + i * stepAng;
+      ok[i] = maxRadius(angle, cx, cy, W, H, 28) >= 122;
+      if (!ok[i]) all = false;
+    }
+    if (all) return { full: true, start: 0, len: Math.PI * 2 };
+
+    const offset = ok.indexOf(false);
+    let runStart = -1;
+    let bestStart = 0;
+    let bestLen = 0;
+    for (let k = 0; k < steps; k++) {
+      const index = (offset + k) % steps;
+      if (ok[index]) {
+        if (runStart < 0) runStart = k;
+      } else if (runStart >= 0) {
+        const len = k - runStart;
+        if (len > bestLen) {
+          bestLen = len;
+          bestStart = runStart;
+        }
+        runStart = -1;
+      }
+    }
+    if (runStart >= 0) {
+      const len = steps - runStart;
+      if (len > bestLen) {
+        bestLen = len;
+        bestStart = runStart;
+      }
+    }
+    const startIndex = (offset + bestStart) % steps;
+    return {
+      full: false,
+      start: -Math.PI + startIndex * stepAng,
+      len: bestLen * stepAng,
+    };
+  }
+
+  function angleInArc(angle, arc) {
+    const two = Math.PI * 2;
+    const end = arc.start + arc.len;
+    const candidates = [];
+    for (let k = -2; k <= 2; k++) candidates.push(angle + k * two);
+    let best = null;
+    for (const candidate of candidates) {
+      if (candidate >= arc.start - 0.001 && candidate <= end + 0.001) {
+        const distance = Math.abs(candidate - angle);
+        if (!best || distance < best.distance) best = { angle: candidate, distance };
+      }
+    }
+    if (best) return best.angle;
+    let dStart = Infinity;
+    let dEnd = Infinity;
+    for (const candidate of candidates) {
+      dStart = Math.min(dStart, Math.abs(candidate - arc.start));
+      dEnd = Math.min(dEnd, Math.abs(candidate - end));
+    }
+    return dStart <= dEnd ? arc.start : end;
+  }
+
+  function hash(i) {
+    const x = Math.sin(i * 127.1 + 311.7) * 43758.5453;
+    return x - Math.floor(x);
+  }
+
+  function hideTip() {
+    tip.classList.remove('show');
+    tip.setAttribute('aria-hidden', 'true');
+  }
+
+  function showTip(button, label, x, y, W, H) {
+    tip.textContent = label;
+    tip.classList.remove('above');
+    tip.style.left = '0px';
+    tip.style.top = '0px';
+    tip.style.visibility = 'hidden';
+    tip.classList.add('show');
+    const tw = tip.offsetWidth;
+    const th = tip.offsetHeight;
+    let above = y > H * 0.7;
+    let ty = above ? y - button.size / 2 - th - 9 : y + button.size / 2 + 9;
+    if (ty < 8) {
+      above = false;
+      ty = y + button.size / 2 + 9;
+    } else if (ty + th > H - 8) {
+      above = true;
+      ty = y - button.size / 2 - th - 9;
+    }
+    const tx = clamp(x - tw / 2, 10, Math.max(10, W - tw - 10));
+    tip.style.left = tx + 'px';
+    tip.style.top = ty + 'px';
+    tip.classList.toggle('above', above);
+    tip.style.visibility = '';
+    tip.classList.add('show');
+    tip.setAttribute('aria-hidden', 'false');
+  }
+
+  function layout(payload) {
+    const data = payload && payload.payload ? payload.payload : payload;
+    const W = window.innerWidth;
+    const H = window.innerHeight;
+    const cx = Number(data && data.catX);
+    const cy = Number(data && data.catY);
+    if (!Number.isFinite(cx) || !Number.isFinite(cy)) return;
+
+    const layoutKey = cx + ',' + cy + ',' + (data && data.pinned ? '1' : '0');
+    if (layoutKey === lastLayoutKey && performance.now() - lastLayoutAt < 450
+        && document.body.classList.contains('open')) {
+      invoke('radial_ready').catch(() => {});
+      return;
+    }
+    lastLayoutKey = layoutKey;
+    lastLayoutAt = performance.now();
+    currentPin = !!(data && data.pinned);
+    closing = false;
+    openedAt = performance.now();
+    hideTip();
+
+    for (const old of buttons) old.remove();
+    buttons = [];
+
+    const arc = visibleArc(cx, cy, W, H);
+    let points;
+    if (arc.full) {
+      // Lingkaran penuh: jarak sudut dibuat rata, lalu diberi jitter sudut,
+      // jitter jarak, ukuran, dan kemiringan berbeda supaya tidak terlihat
+      // seperti roda yang kaku. Urutan ikon diacak tetap (bukan urutan menu).
+      const ringOrder = [0, 6, 3, 5, 7, 2, 10, 1, 8, 4, 9];
+      const ringDistance = [112, 127, 102, 118, 106, 130, 98, 114, 123, 104, 128];
+      const step = (Math.PI * 2) / ringOrder.length;
+      const ringStart = rad(-101);
+      points = ringOrder.map((actionIndex, index) => {
+        const item = ACTIONS[actionIndex];
+        const angle = ringStart + index * step + rad((hash(index + 11) - 0.5) * 14);
+        const radius = ringDistance[index] + (hash(index + 23) - 0.5) * 9;
+        return {
+          item,
+          x: cx + Math.cos(angle) * radius,
+          y: cy + Math.sin(angle) * radius,
+          angle,
+        };
+      });
+    } else {
+      // Kalau ruang hanya sebagian, ikon disebar di busur itu dengan dua
+      // lapis jarak (dalam/luar) supaya tidak berdesakan dan tetap organik.
+      const margin = Math.min(0.17, arc.len * 0.035);
+      const usable = Math.max(0.1, arc.len - margin * 2);
+      const ordered = ACTIONS.map((item) => ({
+        item,
+        desired: angleInArc(rad(item.ang), arc),
+      })).sort((a, b) => a.desired - b.desired);
+      points = ordered.map(({ item }, index) => {
+        const even = (index + 0.5) / ordered.length;
+        const jitter = (hash(index + 7) - 0.5) * (usable / ordered.length) * 0.34;
+        const angle = arc.start + margin + usable * even + jitter;
+        const half = item.size / 2;
+        const room = maxRadius(angle, cx, cy, W, H, half) - 9;
+        const wanted = index % 2 === 0 ? 112 : 140;
+        const radius = Math.max(74, Math.min(wanted, room));
+        return {
+          item,
+          x: cx + Math.cos(angle) * radius,
+          y: cy + Math.sin(angle) * radius,
+          angle,
+        };
+      });
+    }
+
+    // Tolak-menolak lembut: ikon tidak boleh saling menimpa, tidak menempel
+    // ke kucing, dan tetap di dalam layar. Hasilnya susunan tidak kaku.
+    for (let pass = 0; pass < 110; pass++) {
+      let moved = false;
+      for (let i = 0; i < points.length; i++) {
+        const a = points[i];
+        const ha = a.item.size / 2;
+        // Jauh dari badan kucing.
+        const dcx = a.x - cx;
+        const dcy = a.y - cy;
+        const dc = Math.hypot(dcx, dcy) || 1;
+        const minCat = 58 + ha;
+        if (dc < minCat) {
+          a.x = cx + (dcx / dc) * minCat;
+          a.y = cy + (dcy / dc) * minCat;
+          moved = true;
+        }
+        for (let j = i + 1; j < points.length; j++) {
+          const b = points[j];
+          const hb = b.item.size / 2;
+          let dx = b.x - a.x;
+          let dy = b.y - a.y;
+          let dist = Math.hypot(dx, dy);
+          const min = ha + hb + 7;
+          if (dist < min) {
+            if (dist < 0.001) {
+              const ang = (i * 2.399 + j) % (Math.PI * 2);
+              dx = Math.cos(ang);
+              dy = Math.sin(ang);
+              dist = 0.001;
+            }
+            const push = (min - dist) / 2 + 0.35;
+            const ux = dx / dist;
+            const uy = dy / dist;
+            a.x -= ux * push;
+            a.y -= uy * push;
+            b.x += ux * push;
+            b.y += uy * push;
+            moved = true;
+          }
+        }
+      }
+      for (const p of points) {
+        const half = p.item.size / 2;
+        const b = screenBounds(W, H, half);
+        const nx = clamp(p.x, b.minX, b.maxX);
+        const ny = clamp(p.y, b.minY, b.maxY);
+        if (nx !== p.x || ny !== p.y) moved = true;
+        p.x = nx;
+        p.y = ny;
+      }
+      if (!moved) break;
+    }
+
+    const fragment = document.createDocumentFragment();
+    points.forEach((p, index) => {
+      const item = p.item;
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'action' + (item.id === 'pin' && currentPin ? ' is-on' : '');
+      button.dataset.action = item.id;
+      button.setAttribute('aria-label', item.label);
+      button.style.setProperty('--size', item.size + 'px');
+      button.style.setProperty('--tilt', item.tilt + 'deg');
+      button.style.setProperty('--tint', item.tint);
+      button.style.setProperty('--i', String(index));
+      button.size = item.size;
+      button.x = p.x;
+      button.y = p.y;
+      button.style.left = cx + 'px';
+      button.style.top = cy + 'px';
+      button.style.zIndex = String(20 + Math.round(p.y));
+
+      const puck = document.createElement('span');
+      puck.className = 'puck';
+      const img = document.createElement('img');
+      img.src = './assets/menu/' + item.icon + '.png';
+      img.alt = '';
+      img.draggable = false;
+      puck.appendChild(img);
+      if (item.id === 'pin') {
+        const badge = document.createElement('span');
+        badge.className = 'badge';
+        puck.appendChild(badge);
+      }
+      button.appendChild(puck);
+
+      const hoverIn = () => {
+        const label = item.id === 'pin'
+          ? (item.label + (currentPin ? ' · aktif' : ' · nonaktif'))
+          : item.label;
+        showTip(button, label, p.x, p.y, W, H);
+      };
+      button.addEventListener('pointerenter', hoverIn);
+      button.addEventListener('focus', hoverIn);
+      button.addEventListener('pointerleave', hideTip);
+      button.addEventListener('blur', hideTip);
+
+      button.addEventListener('click', (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        if (closing) return;
+        closing = true;
+        hideTip();
+        document.body.classList.remove('open');
+        for (const b of buttons) b.classList.remove('in');
+        invoke('radial_action', { id: item.id }).catch(() => {
+          closing = false;
+        });
+      });
+
+      fragment.appendChild(button);
+      buttons.push(button);
+    });
+    stage.appendChild(fragment);
+    document.body.classList.add('open');
+
+    // Dua frame: pastikan posisi awal (di pusat kucing) sempat dilukis
+    // sebelum ikon menyebar, sehingga animasi keluar terlihat. Jendela
+    // masih opacity 0 selama ini; radial_ready baru dipanggil setelah frame
+    // pertama benar-benar siap, jadi tidak ada kedipan hitam.
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        invoke('radial_ready').catch(() => {});
+        for (const button of buttons) {
+          button.style.left = button.x + 'px';
+          button.style.top = button.y + 'px';
+          button.classList.add('in');
+        }
+      });
+    });
+
+    halo.style.left = cx + 'px';
+    halo.style.top = cy + 'px';
+  }
+
+  function close() {
+    if (closing || !document.body.classList.contains('open')) return;
+    closing = true;
+    hideTip();
+    document.body.classList.remove('open');
+    for (const button of buttons) button.classList.remove('in');
+    setTimeout(() => {
+      invoke('hide_radial_menu').catch(() => {});
+      closing = false;
+    }, 150);
+  }
+
+  document.addEventListener('pointerdown', (event) => {
+    // Abaikan klik kanan yang baru saja membuka menu.
+    if (performance.now() - openedAt < 260) return;
+    if (!event.target.closest('.action')) close();
+  }, true);
+
+  document.addEventListener('contextmenu', (event) => {
+    event.preventDefault();
+    if (performance.now() - openedAt < 260) return;
+    if (!event.target.closest('.action')) close();
+  });
+
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      close();
+    }
+  });
+
+  listen('radial-open', (event) => layout(event));
+  window.addEventListener('blur', () => hideTip());
+
+  // Halaman ini sudah dipetakan sejak startup dengan opacity 0.01.
+  // Setelah frame transparan pertama siap, naikkan ke opacity penuh supaya
+  // menu bisa dibuka tanpa memetakan ulang jendela WebKit.
+  let booted = false;
+  const boot = () => {
+    if (booted) return;
+    booted = true;
+    const raise = () => invoke('radial_boot_ready').catch(() => {});
+    requestAnimationFrame(() => {
+      requestAnimationFrame(raise);
+    });
+    // Jaring pengaman: requestAnimationFrame bisa ditahan WebKit saat
+    // jendela belum dianggap terlihat. Jangan biarkan overlay tertahan
+    // di opacity 0.01 (layar jadi sedikit gelap) hanya karena itu.
+    setTimeout(raise, 700);
+  };
+  // Jangan menunggu event "load": WebKit bisa menahannya lama untuk
+  // jendela latar, sehingga overlay tertahan di opacity 0.01. Skrip ini
+  // ada di akhir body, jadi DOM sudah siap.
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', boot, { once: true });
+  } else {
+    boot();
+  }
+
+  // Jaring pengaman: halaman bisa selesai dimuat setelah event pertama
+  // dikirim. Saat jendela menjadi terlihat, ambil payload terakhir.
+  const restore = () => {
+    invoke('get_radial_state')
+      .then((payload) => { if (payload) layout(payload); })
+      .catch(() => {});
+  };
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', restore, { once: true });
+  } else {
+    restore();
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) restore();
+  });
+})();
+</script>
+</body>
+</html>

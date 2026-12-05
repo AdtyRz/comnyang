@@ -49,6 +49,7 @@ let appSettings = {
   catName: '',
   catBreed: 'black-cat',
   notificationSound: 'meow',
+  systemLevelEnabled: true,
 };
 
 // ---- Statistik harian untuk dashboard panel pengaturan ----
@@ -897,6 +898,9 @@ function updateBubblePlacement() {
   // setelah kucing benar-benar mendekati tepi atas.
   const below = petOffsetY > 60;
   document.body.classList.toggle('bubble-below', below);
+  // Di sisi kanan layar, notifikasi memanjang ke atas sebagai kolom sempit.
+  const column = !below && petOffsetX > 24 && el.classList.contains('bubble-notification');
+  document.body.classList.toggle('bubble-column', column);
 
   const scale = Math.max(0.5, Math.min(1.5, Number(appSettings.scale) || 1));
   const headRel = below ? 0 : (petState === 'sleep' ? SLEEP_HEAD_TAIL_X : -7.5) * scale;
@@ -923,9 +927,12 @@ function setPetState(nextState, opts) {
   const sleepTransition = (prev === 'sleep') !== (nextState === 'sleep');
   if (sleepTransition && !isOverlayActive()) {
     if (!opts || !opts.poseCaptured) capturePoseCrossfade();
-  } else {
-    clearPoseCrossfade();
   }
+  // Jangan panggil clearPoseCrossfade() untuk transisi non-tidur: transisi
+  // typing→idle sering terjadi saat fade tidur masih berjalan (360 ms vs
+  // 340 ms), dan menghapus overlay di tengah fade membuat pose lama hilang
+  // sekejap. Biarkan fade selesai sendiri; overlay animation yang benar-benar
+  // butuh kanvas bersih memanggil clearPoseCrossfade() saat mulai.
 
   petState = nextState;
   document.body.classList.toggle('pet-idle', nextState === 'idle');
@@ -1636,6 +1643,7 @@ function drinkTick() {
 // 开始喝水动画：重置到第 0 帧，启动 12fps 帧推进。
 // sprite sheet 未加载完成时回退到 existing 打字帧（保证不白屏）。
 function startDrinkAnimation() {
+  clearPoseCrossfade();
   drinkPhase = 'animating';
   drinkFrameIndex = 0;
   if (drinkSpriteSheet.complete && drinkSpriteSheet.naturalWidth > 0) {
@@ -1699,6 +1707,7 @@ function stretchTick() {
 
 // 开始拉伸动画：重置到第 0 帧。sprite 未加载完成时回退打字体兜底。
 function startStretchAnimation() {
+  clearPoseCrossfade();
   stretchPhase = 'animating';
   stretchFrameIndex = 0;
   if (stretchSpriteSheet.complete && stretchSpriteSheet.naturalWidth > 0) {
@@ -1820,6 +1829,10 @@ let bubbleOwner = null;
 let bubbleTimer = null;
 let pendingLyric = '';
 let lastLyricShown = '';
+// Saat menu radial terbuka, bubble disembunyikan agar ikon tidak tertutup.
+// Notifikasi yang datang disimpan dulu, lalu ditampilkan setelah menu tutup.
+let radialMenuOpen = false;
+let pendingRadialNotification = null;
 
 const musicState = { playing: false, title: '', artist: '', position: 0, duration: 0 };
 let lyricsData = null;      // { synced: [{ t, text }] } atau { plain: [baris] }
@@ -1877,19 +1890,83 @@ function scheduleBubbleShrink() {
   }, 320);
 }
 
+// HUD volume/kecerahan bergaya piksel: ikon 16x16 + persentase + bar
+// segmen. Ditulis sebagai elemen DOM supaya ikon tetap tajam (bukan emoji).
+function bubbleLevel(kind, percent, holdMs) {
+  const el = getQuoteEl();
+  if (!el || radialMenuOpen) return;
+  const safeKind = kind === 'brightness' ? 'brightness' : 'volume';
+  const safePercent = Math.max(0, Math.min(100, Math.round(Number(percent) || 0)));
+  bubbleOwner = 'level';
+
+  const hud = document.createElement('div');
+  hud.className = 'level-hud ' + safeKind;
+
+  const head = document.createElement('div');
+  head.className = 'level-head';
+  const icon = document.createElement('img');
+  icon.className = 'level-icon';
+  icon.src = './assets/level/' + safeKind + '.png';
+  icon.alt = '';
+  icon.draggable = false;
+  const name = document.createElement('span');
+  name.className = 'level-name';
+  name.textContent = safeKind === 'volume' ? 'Volume' : 'Kecerahan';
+  const pct = document.createElement('span');
+  pct.className = 'level-pct';
+  pct.textContent = safePercent + '%';
+  head.append(icon, name, pct);
+
+  const meter = document.createElement('div');
+  meter.className = 'level-meter';
+  const filled = Math.round(safePercent / 10);
+  for (let i = 0; i < 10; i++) {
+    const seg = document.createElement('span');
+    if (i < filled) seg.className = 'on';
+    meter.appendChild(seg);
+  }
+
+  hud.append(head, meter);
+  const tail = document.createElement('div');
+  tail.className = 'level-tail';
+  el.textContent = '';
+  el.append(hud, tail);
+  el.classList.remove('bubble-notification', 'bubble-lyrics');
+  el.classList.add('show', 'bubble-level');
+  el.setAttribute('aria-label',
+    (safeKind === 'volume' ? 'Volume ' : 'Kecerahan ') + safePercent + ' persen');
+  updateBubblePlacement();
+  syncBubbleWindow(true);
+  clearTimeout(bubbleTimer);
+  if (holdMs) {
+    bubbleTimer = setTimeout(() => {
+      if (bubbleOwner !== 'level') return;
+      el.classList.remove('show');
+      bubbleOwner = null;
+      scheduleBubbleShrink();
+      restoreBubble();
+    }, holdMs);
+  }
+}
+
 function bubbleText(text, owner, holdMs) {
   const el = getQuoteEl();
-  if (!el || !text) return;
+  if (!el || !text || radialMenuOpen) return;
   // Kucing tidur tidak boleh dibangunkan oleh kutipan; notifikasi/lirik tetap boleh.
   if (owner === 'quote' && petState === 'sleep') return;
-  // Prioritas: notifikasi > lirik > quote.
-  if (bubbleOwner === 'notification' && owner !== 'notification') return;
-  if (bubbleOwner === 'lyrics' && owner === 'quote') return;
+  // Umpan balik volume/kecerahan paling atas agar perubahan langsung terlihat.
+  if (bubbleOwner === 'level' && owner !== 'level') return;
+  // Prioritas selain level: notifikasi > lirik > quote.
+  if (owner !== 'level') {
+    if (bubbleOwner === 'notification' && owner !== 'notification') return;
+    if (bubbleOwner === 'lyrics' && owner === 'quote') return;
+  }
   bubbleOwner = owner;
   el.textContent = text;
   el.classList.add('show');
   el.classList.toggle('bubble-notification', owner === 'notification');
   el.classList.toggle('bubble-lyrics', owner === 'lyrics');
+  el.classList.toggle('bubble-level', owner === 'level');
   updateBubblePlacement();
   syncBubbleWindow(true);
   clearTimeout(bubbleTimer);
@@ -1964,8 +2041,57 @@ function handleDesktopNotification(event) {
   if (text.length > 240) text = text.slice(0, 237) + '…';
 
   const hold = Number(n.urgency) >= 2 ? NOTIFICATION_URGENT_MS : NOTIFICATION_VISIBLE_MS;
+  if (radialMenuOpen) {
+    // Menu radial sedang terbuka: simpan yang terbaru, tampilkan setelah tutup.
+    pendingRadialNotification = { text, hold };
+    return;
+  }
   bubbleText(text, 'notification', hold);
   playNotificationSound();
+}
+
+// ---- Volume & kecerahan ----
+// Rust mengirim event dari pactl (volume) dan org.kde.ScreenBrightness
+// (kecerahan). Animasi singkat + persentase di bubble.
+let levelAnimTimer = null;
+let pendingSystemLevel = null;
+let systemLevelTimer = null;
+
+function animateLevel(kind, direction) {
+  const cls = kind === 'brightness'
+    ? (direction === 'down' ? 'level-b-down' : 'level-b-up')
+    : (direction === 'down' ? 'level-v-down' : 'level-v-up');
+  document.body.classList.remove('level-v-up', 'level-v-down', 'level-b-up', 'level-b-down');
+  // Paksa reflow supaya animation restart saat tombol ditahan.
+  void document.body.offsetWidth;
+  document.body.classList.add(cls);
+  clearTimeout(levelAnimTimer);
+  levelAnimTimer = setTimeout(() => {
+    document.body.classList.remove(cls);
+  }, 520);
+}
+
+function handleSystemLevel(event) {
+  if (!appSettings.systemLevelEnabled || radialMenuOpen) return;
+  // Tauri mengirim objek event; sebagian jalur uji bisa mengirim payload
+  // langsung. Terima keduanya supaya persentase tidak jatuh ke 0.
+  const data = event && event.payload ? event.payload : event;
+  const kind = data && data.kind === 'brightness' ? 'brightness' : 'volume';
+  const raw = Number(data && data.percent);
+  const percent = Math.max(0, Math.min(100, Math.round(Number.isFinite(raw) ? raw : 0)));
+  const direction = data && data.direction === 'down' ? 'down' : 'up';
+  // 60 ms: tombol volume yang ditahan mengirim beberapa event; cukup satu
+  // pembaruan bubble/animasi supaya tidak berkedip.
+  pendingSystemLevel = { kind, percent, direction };
+  if (systemLevelTimer) return;
+  systemLevelTimer = setTimeout(() => {
+    systemLevelTimer = null;
+    const next = pendingSystemLevel;
+    pendingSystemLevel = null;
+    if (!next) return;
+    animateLevel(next.kind, next.direction);
+    bubbleLevel(next.kind, next.percent, 1500);
+  }, 60);
 }
 
 // ---- Lirik ----
@@ -2410,6 +2536,7 @@ function applySettings(s, opts) {
   if (appSettings.notificationSound === 'custom') ensureCustomNotificationSound();
   if (!appSettings.lyricsEnabled && bubbleOwner === 'lyrics') hideBubble();
   if (!appSettings.quotesEnabled && bubbleOwner === 'quote') hideBubble();
+  if (!appSettings.systemLevelEnabled && bubbleOwner === 'level') hideBubble();
 
   if (opts && opts.reschedule) {
     scheduleWaterReminder();
@@ -2909,11 +3036,12 @@ function init() {
   }
   document.addEventListener('keydown', () => handleTyping());
 
-  // 右键菜单
+  // Menu radial: ikon mengelilingi kucing, teks hanya saat hover.
   document.addEventListener('contextmenu', (e) => {
     e.preventDefault();
+    hideBubble();
     if (T && T.core && T.core.invoke) {
-      T.core.invoke('show_context_menu');
+      T.core.invoke('show_radial_menu').catch(() => {});
     }
   });
 
@@ -2968,6 +3096,23 @@ function init() {
 
     // Notifikasi desktop (busctl monitor) dan status musik (player.html).
     T.event.listen('desktop-notification', handleDesktopNotification);
+    // Volume (pactl) dan kecerahan (KDE ScreenBrightness).
+    T.event.listen('system-level-changed', handleSystemLevel);
+    // Menu radial akan terbuka: sembunyikan bubble agar tidak tertutup ikon.
+    T.event.listen('radial-prepare', () => {
+      radialMenuOpen = true;
+      hideBubble();
+    });
+    T.event.listen('radial-closed', () => {
+      radialMenuOpen = false;
+      if (!pendingRadialNotification) return;
+      const pending = pendingRadialNotification;
+      pendingRadialNotification = null;
+      setTimeout(() => {
+        bubbleText(pending.text, 'notification', pending.hold);
+        playNotificationSound();
+      }, 280);
+    });
     // Offset kucing dari Rust (drag, perubahan skala, reset posisi).
     T.event.listen('pet-offset', (event) => {
       const p = event.payload || {};

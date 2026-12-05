@@ -82,6 +82,42 @@
       opacity: 0;
       transition: opacity 0.34s ease;
     }
+    /* Reaksi volume/kecerahan. Dipisah dari #pet agar tidak menimpa animasi
+       klik/ngetik/air dan tidak mengubah transform drag di #pet-wrapper. */
+    #pet-level {
+      position: relative;
+      width: 128px;
+      height: 128px;
+      transform-origin: 50% 100%;
+    }
+    body.level-v-up #pet-level { animation: level-volume-up 0.42s cubic-bezier(0.2, 0.8, 0.3, 1); }
+    body.level-v-down #pet-level { animation: level-volume-down 0.42s cubic-bezier(0.2, 0.8, 0.3, 1); }
+    body.level-b-up #pet-level { animation: level-brightness-up 0.46s cubic-bezier(0.2, 0.8, 0.3, 1); }
+    body.level-b-down #pet-level { animation: level-brightness-down 0.46s cubic-bezier(0.2, 0.8, 0.3, 1); }
+    @keyframes level-volume-up {
+      0% { transform: translateY(0) scale(1); filter: none; }
+      35% { transform: translateY(-6px) scale(1.04); filter: drop-shadow(0 0 5px rgba(90, 170, 255, 0.85)) brightness(1.12); }
+      70% { transform: translateY(1px) scale(0.995); filter: drop-shadow(0 0 2px rgba(90, 170, 255, 0.45)); }
+      100% { transform: translateY(0) scale(1); filter: none; }
+    }
+    @keyframes level-volume-down {
+      0% { transform: translateY(0) scale(1); filter: none; }
+      35% { transform: translateY(3px) scale(1.03, 0.96); filter: drop-shadow(0 0 4px rgba(90, 170, 255, 0.55)) brightness(0.95); }
+      70% { transform: translateY(0) scale(0.995); filter: none; }
+      100% { transform: translateY(0) scale(1); filter: none; }
+    }
+    @keyframes level-brightness-up {
+      0% { transform: scale(1); filter: none; }
+      35% { transform: scale(1.06); filter: drop-shadow(0 0 7px rgba(255, 214, 90, 0.95)) brightness(1.25); }
+      70% { transform: scale(1.01); filter: drop-shadow(0 0 3px rgba(255, 214, 90, 0.5)); }
+      100% { transform: scale(1); filter: none; }
+    }
+    @keyframes level-brightness-down {
+      0% { transform: scale(1); filter: none; }
+      35% { transform: scale(0.98); filter: drop-shadow(0 0 5px rgba(255, 214, 90, 0.45)) brightness(0.82); }
+      70% { transform: scale(0.995); filter: none; }
+      100% { transform: scale(1); filter: none; }
+    }
 
     body.water-active #pet {
       animation: water-gulp 0.55s ease-out;
@@ -307,6 +343,129 @@
       --bubble-bg: #eef8ff;
       --bubble-border: #6d9dc5;
     }
+    /* Volume/kecerahan: HUD piksel dengan ikon dan bar segmen. */
+    #quote.bubble-level {
+      padding: 0;
+      border: 0;
+      border-radius: 0;
+      background: transparent;
+      box-shadow: none;
+      line-height: 1;
+      white-space: normal;
+      text-align: left;
+      --bubble-bg: #fff7df;
+      --bubble-border: #2b2b2b;
+    }
+    #quote.bubble-level::before,
+    #quote.bubble-level::after { display: none; }
+    #quote.bubble-level .level-hud {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      min-width: 142px;
+      padding: 5px 7px 6px;
+      background: var(--bubble-bg);
+      border: 3px solid var(--bubble-border);
+      box-shadow:
+        3px 3px 0 rgba(43, 43, 43, 0.4),
+        inset 0 0 0 2px #fffdf3,
+        inset 0 -2px 0 rgba(181, 139, 74, 0.22);
+      image-rendering: pixelated;
+    }
+    #quote.bubble-level .level-head {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+    }
+    #quote.bubble-level .level-icon {
+      width: 16px;
+      height: 16px;
+      flex: 0 0 16px;
+      image-rendering: pixelated;
+      -webkit-user-drag: none;
+    }
+    #quote.bubble-level .level-name {
+      font-size: 11px;
+      line-height: 1;
+      letter-spacing: 0.4px;
+      color: #2b2b2b;
+      text-transform: uppercase;
+    }
+    #quote.bubble-level .level-pct {
+      margin-left: auto;
+      font-size: 13px;
+      line-height: 1;
+      color: var(--level-accent, #2d6fa8);
+      text-shadow: 1px 1px 0 #fff;
+    }
+    #quote.bubble-level .level-meter {
+      display: flex;
+      gap: 2px;
+      padding: 2px;
+      border: 2px solid #2b2b2b;
+      background: #e8dcc2;
+      box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.55);
+    }
+    #quote.bubble-level .level-meter span {
+      flex: 1 1 0;
+      height: 6px;
+      background: #cdbf9f;
+      box-shadow: inset 0 -2px 0 rgba(43, 43, 43, 0.12);
+    }
+    #quote.bubble-level .level-meter span.on {
+      background: var(--level-accent, #2d6fa8);
+      box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.45);
+    }
+    #quote.bubble-level .level-hud.volume { --level-accent: #2d6fa8; }
+    #quote.bubble-level .level-hud.brightness { --level-accent: #c77a13; }
+    #quote.bubble-level .level-hud.volume .level-icon {
+      animation: level-icon-bob 0.42s steps(2, end);
+    }
+    #quote.bubble-level .level-hud.brightness .level-icon {
+      animation: level-icon-glow 0.46s steps(2, end);
+    }
+    @keyframes level-icon-bob {
+      0%, 100% { transform: translateY(0); }
+      45% { transform: translateY(-2px); }
+    }
+    @keyframes level-icon-glow {
+      0%, 100% { filter: none; }
+      45% { filter: drop-shadow(0 0 2px #ffd24a) brightness(1.15); }
+    }
+    /* Ekor pixel: berlian kecil, bukan segitiga mulus. */
+    #quote.bubble-level .level-tail {
+      position: absolute;
+      top: 100%;
+      left: calc(50% + var(--pet-tail-x, -7.5px));
+      width: 12px;
+      height: 12px;
+      margin-top: -8px;
+      background: var(--bubble-bg);
+      border: 3px solid var(--bubble-border);
+      border-top: 0;
+      border-left: 0;
+      transform: translateX(-50%) rotate(45deg);
+      pointer-events: none;
+      z-index: -1;
+    }
+    body.bubble-below #quote.bubble-level .level-tail {
+      top: auto;
+      bottom: 100%;
+      margin-top: 0;
+      margin-bottom: -8px;
+      border: 3px solid var(--bubble-border);
+      border-right: 0;
+      border-bottom: 0;
+    }
+    /* Pojok kanan: notifikasi jadi kolom sempit dan tumbuh ke atas, bukan
+       melebar ke samping. Tinggi jendela sudah otomatis mengikuti bubble. */
+    body.bubble-column #quote.bubble-notification {
+      box-sizing: border-box;
+      width: 176px;
+      max-width: 176px;
+      text-align: left;
+      overflow-wrap: anywhere;
+    }
 
     #sleep-z {
       position: fixed;
@@ -509,8 +668,10 @@
   <button id="pomodoro-cancel-btn" class="pomodoro-btn" title="Batal" aria-label="Batal">✕</button>
   <div id="pet-wrapper">
     <div id="pet-scale">
-      <canvas id="pet"></canvas>
-      <canvas id="pet-fade" width="128" height="128" aria-hidden="true"></canvas>
+      <div id="pet-level">
+        <canvas id="pet"></canvas>
+        <canvas id="pet-fade" width="128" height="128" aria-hidden="true"></canvas>
+      </div>
     </div>
   </div>
   <div id="sleep-z" aria-hidden="true">Z</div>

@@ -20,6 +20,9 @@ use tauri_nspanel::{tauri_panel, PanelLevel, StyleMask, WebviewWindowExt};
 
 struct AppWindow(Mutex<Option<WebviewWindow>>);
 struct PanelExpanded(Mutex<bool>);
+/// Payload menu radial terakhir. Frontend menu bisa memuat lebih lambat dari
+/// event pertama, jadi payload disimpan agar bisa diambil saat siap.
+struct RadialPayload(Mutex<Option<serde_json::Value>>);
 
 /// 小猫在窗口内的命中矩形（逻辑像素，相对窗口左上角）。
 /// 由前端每 ~100ms 上报（canvas 非透明像素包围盒 → 屏幕坐标映射）。
@@ -98,6 +101,8 @@ struct AppSettings {
     cat_breed: String,
     /// Suara notifikasi: meow | meow-alert | purring | slap | none | custom.
     notification_sound: String,
+    /// Tampilkan persentase + animasi saat volume/kecerahan berubah.
+    system_level_enabled: bool,
 }
 
 impl Default for AppSettings {
@@ -124,6 +129,7 @@ impl Default for AppSettings {
             // ras yang tersimpan di localStorage agar pilihan lama tidak hilang.
             cat_breed: String::new(),
             notification_sound: "meow".to_string(),
+            system_level_enabled: true,
         }
     }
 }
@@ -1018,6 +1024,172 @@ fn start_notification_monitor(app: tauri::AppHandle) {
     });
 }
 
+/// Baca volume sink bawaan lewat pactl. Outputnya berisi token "95%".
+#[cfg(target_os = "linux")]
+fn read_sink_volume_percent() -> Option<i32> {
+    let out = Command::new("pactl")
+        .args(["get-sink-volume", "@DEFAULT_SINK@"])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    for token in text.split_whitespace() {
+        if let Some(number) = token.strip_suffix('%') {
+            if let Ok(value) = number.parse::<i32>() {
+                return Some(value.clamp(0, 100));
+            }
+        }
+    }
+    None
+}
+
+/// Kirim perubahan volume/kecerahan ke frontend. Frontend yang memutuskan
+/// apakah animasi ditampilkan (pengaturan "Reaksi volume & kecerahan").
+#[cfg(target_os = "linux")]
+fn emit_system_level(app: &tauri::AppHandle, kind: &str, percent: i32, previous: Option<i32>) {
+    let percent = percent.clamp(0, 100);
+    if previous == Some(percent) {
+        return;
+    }
+    let direction = match previous {
+        Some(old) if percent < old => "down",
+        _ => "up",
+    };
+    let _ = app.emit(
+        "system-level-changed",
+        serde_json::json!({
+            "kind": kind,
+            "percent": percent,
+            "direction": direction,
+        }),
+    );
+}
+
+/// Pantau volume PipeWire/PulseAudio tanpa polling: `pactl subscribe`
+/// mengirim event setiap sink berubah, lalu kita baca persentasenya.
+#[cfg(target_os = "linux")]
+fn start_volume_monitor(app: tauri::AppHandle) {
+    use std::io::{BufRead, BufReader};
+    use std::process::Stdio;
+
+    std::thread::spawn(move || {
+        let mut last = read_sink_volume_percent();
+        loop {
+            let child = Command::new("pactl")
+                .args(["subscribe"])
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn();
+            let mut child = match child {
+                Ok(child) => child,
+                Err(err) => {
+                    eprintln!("Comnyang: pactl subscribe tidak tersedia: {err}");
+                    std::thread::sleep(Duration::from_secs(10));
+                    continue;
+                }
+            };
+
+            if let Some(stdout) = child.stdout.take() {
+                for line in BufReader::new(stdout).lines() {
+                    let Ok(line) = line else { break };
+                    // Abaikan event sink-input (mis. suara notifikasi sendiri).
+                    if !(line.contains("on sink #") || line.contains("on server")) {
+                        continue;
+                    }
+                    // Beri waktu PulseAudio menulis nilai baru, lalu baca
+                    // sekali. Event beruntun dari satu tombol volume akan
+                    // menghasilkan persentase yang sama dan tidak diulang.
+                    std::thread::sleep(Duration::from_millis(45));
+                    let Some(value) = read_sink_volume_percent() else {
+                        continue;
+                    };
+                    eprintln!("Comnyang: volume berubah -> {value}% (sebelumnya {last:?})");
+                    emit_system_level(&app, "volume", value, last);
+                    last = Some(value);
+                }
+            }
+
+            let _ = child.kill();
+            let _ = child.wait();
+            std::thread::sleep(Duration::from_secs(5));
+        }
+    });
+}
+
+/// Pantau kecerahan layar lewat sinyal KDE Plasma 6
+/// `org.kde.ScreenBrightness.BrightnessChanged`. Nilai sinyal memakai skala
+/// internal KDE (mis. 2000 dari 10000), bukan persen.
+#[cfg(target_os = "linux")]
+fn start_brightness_monitor(app: tauri::AppHandle) {
+    use dbus::blocking::stdintf::org_freedesktop_dbus::Properties;
+    use dbus::blocking::{Connection, Proxy};
+    use dbus::message::MatchRule;
+
+    std::thread::spawn(move || loop {
+        let conn = match Connection::new_session() {
+            Ok(conn) => conn,
+            Err(err) => {
+                eprintln!("Comnyang: D-Bus sesi tidak tersedia: {err}");
+                std::thread::sleep(Duration::from_secs(10));
+                continue;
+            }
+        };
+
+        let proxy = Proxy::new(
+            "org.kde.ScreenBrightness",
+            "/org/kde/ScreenBrightness/display0",
+            Duration::from_secs(2),
+            &conn,
+        );
+        let max_brightness: i32 = proxy
+            .get("org.kde.ScreenBrightness.Display", "MaxBrightness")
+            .unwrap_or(10000)
+            .max(1);
+        let initial: i32 = proxy
+            .get("org.kde.ScreenBrightness.Display", "Brightness")
+            .unwrap_or(0);
+        let mut last = if initial > 0 {
+            Some(((initial as f64 / max_brightness as f64) * 100.0).round() as i32)
+        } else {
+            None
+        };
+
+        let rule = MatchRule::new_signal("org.kde.ScreenBrightness", "BrightnessChanged")
+            .with_path("/org/kde/ScreenBrightness");
+        let app_for_signal = app.clone();
+        let _token = conn.add_match(
+            rule,
+            move |_: (), _: &Connection, msg: &dbus::Message| {
+                if let Ok((_display, value, _context, _key)) =
+                    msg.read4::<String, i32, String, String>()
+                {
+                    let percent =
+                        ((value as f64 / max_brightness as f64) * 100.0).round() as i32;
+                    eprintln!("Comnyang: kecerahan berubah -> {percent}% (nilai {value}/{max_brightness})");
+                    emit_system_level(&app_for_signal, "brightness", percent, last);
+                    last = Some(percent.clamp(0, 100));
+                }
+                true
+            },
+        );
+
+        // Tetap hidup selama service KDE ada. process() memblokir sampai ada
+        // pesan atau timeout; error berarti koneksi putus → sambung ulang.
+        loop {
+            match conn.process(Duration::from_secs(10)) {
+                Ok(_) => {}
+                Err(err) => {
+                    eprintln!("Comnyang: monitor kecerahan berhenti: {err}");
+                    break;
+                }
+            }
+        }
+        std::thread::sleep(Duration::from_secs(3));
+    });
+}
+
 /// Linux: tiny localhost endpoint used by the OpenCode plugin to make the cat
 /// announce that a task finished. POST /notify with JSON
 /// { app, type, title, body }. GET /health answers for quick checks.
@@ -1102,8 +1274,18 @@ fn start_notify_endpoint(app: tauri::AppHandle) {
                     respond(&mut stream, "200 OK", "{\"ok\":true}");
                     return;
                 }
-                // Bantuan lokal untuk pengujian/otomasi: buka/tutup panel
-                // pengaturan dan baca settings aktif tanpa menyentuh UI.
+                // Debug lokal: buka menu radial tanpa pointer sintetis.
+                if method == "GET" && path == "/menu" {
+                    match show_radial_menu(app.clone()) {
+                        Ok(()) => respond(&mut stream, "200 OK", "{\"ok\":true}"),
+                        Err(err) => respond(
+                            &mut stream,
+                            "500 Internal Server Error",
+                            &format!("{{\"error\":\"{}\"}}", err.replace('"', "'")),
+                        ),
+                    }
+                    return;
+                }
                 if method == "GET" && (path == "/settings" || path == "/show-settings") {
                     match show_settings(app.clone()) {
                         Ok(()) => respond(&mut stream, "200 OK", "{\"ok\":true}"),
@@ -1271,58 +1453,6 @@ fn emit_water_reminder(app: &tauri::AppHandle) {
     let _ = app.emit("water-reminder-now", ());
 }
 
-fn build_settings_submenu(
-    app: &tauri::AppHandle,
-) -> tauri::Result<tauri::menu::Submenu<tauri::Wry>> {
-    let panel_item = MenuItem::with_id(app, "settings_panel", "Panel pengaturan...", true, None::<&str>)?;
-    let pin_checked = *app.state::<AlwaysOnTop>().0.lock().unwrap();
-    let pin_item = CheckMenuItem::with_id(app, "pin", "Selalu di atas", true, pin_checked, None::<&str>)?;
-    let center_item = MenuItem::with_id(app, "center", "Kembali ke tengah layar", true, None::<&str>)?;
-    let startup_checked = *app.state::<StartupEnabled>().0.lock().unwrap();
-    let startup_item =
-        CheckMenuItem::with_id(app, "todo_startup", "Jalankan saat login", true, startup_checked, None::<&str>)?;
-    tauri::menu::Submenu::with_items(
-        app,
-        "Pengaturan",
-        true,
-        &[&panel_item, &pin_item, &center_item, &startup_item],
-    )
-}
-
-fn build_context_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
-    // 喝水提醒、休息拉伸、番茄钟：集成到一个「功能」子菜单。
-    let reminder = MenuItem::with_id(app, "water_reminder", "Pengingat minum", true, None::<&str>)?;
-    let pomodoro = MenuItem::with_id(app, "pomodoro", "Pomodoro", true, None::<&str>)?;
-    let stretch = MenuItem::with_id(app, "todo_stretch", "Istirahat & peregangan", true, None::<&str>)?;
-    let actions = tauri::menu::Submenu::with_items(
-        app,
-        "Fitur",
-        true,
-        &[&reminder, &pomodoro, &stretch],
-    )?;
-
-    // 「音乐」按钮：打开独立 YouTube 音乐播放器窗口
-    let music = MenuItem::with_id(app, "music", "Musik", true, None::<&str>)?;
-
-    let settings = build_settings_submenu(app)?;
-    let choose_cat = MenuItem::with_id(app, "choose_cat", "Ganti kucing", true, None::<&str>)?;
-    let tell_name = MenuItem::with_id(app, "todo_name", "Beri nama", true, None::<&str>)?;
-
-    Menu::with_items(
-        app,
-        &[
-            &actions,
-            &PredefinedMenuItem::separator(app)?,
-            &choose_cat,
-            &tell_name,
-            &PredefinedMenuItem::separator(app)?,
-            &music,
-            &PredefinedMenuItem::separator(app)?,
-            &settings, // 设置子菜单放最底部
-        ],
-    )
-}
-
 fn build_tray_menu(
     app: &tauri::AppHandle,
 ) -> tauri::Result<(Menu<tauri::Wry>, CheckMenuItem<tauri::Wry>)> {
@@ -1360,20 +1490,228 @@ fn build_tray_menu(
     Ok((menu, pin_item))
 }
 
-#[tauri::command]
-fn show_context_menu(app: tauri::AppHandle, window: WebviewWindow) -> Result<(), String> {
-    let menu = build_context_menu(&app).map_err(|e| e.to_string())?;
+/// Hitung pusat kucing dalam koordinat fisik layar.
+fn cat_center_physical(main: &WebviewWindow, app: &tauri::AppHandle) -> Option<(f64, f64)> {
+    let pos = main.outer_position().ok()?;
+    let size = main.outer_size().ok()?;
+    let dpr = main.scale_factor().ok()?;
+    let scale = load_settings().scale.clamp(0.5, 1.5);
+    let cat_w = CAT_SIZE_PX * scale * dpr;
+    let cat_h = cat_w;
+    let (off_x, off_y) = {
+        let state = app.state::<PetOffset>();
+        let guard = state.0.lock().ok()?;
+        *guard
+    };
+    let left = pos.x as f64 + ((size.width as f64 - cat_w) / 2.0 + off_x * dpr);
+    let top = pos.y as f64
+        + (size.height as f64 - (CAT_BOTTOM_PX + off_y) * dpr - cat_h);
+    Some((left + cat_w / 2.0, top + cat_h / 2.0))
+}
 
-    #[cfg(target_os = "macos")]
-    if let Ok(panel) = window.to_panel::<BasicPanel>() {
-        panel.make_key_window();
+/// Atur opasitas jendela menu lewat GTK. Dipakai untuk mencegah kedipan
+/// hitam: jendela ditampilkan dengan opacity 0, lalu frontend memanggil
+/// radial_ready setelah frame pertamanya siap.
+#[cfg(target_os = "linux")]
+fn set_radial_opacity(app: &tauri::AppHandle, opacity: f64) {
+    let app = app.clone();
+    let _ = app.clone().run_on_main_thread(move || {
+        if let Some(radial) = app.get_webview_window("radial") {
+            match radial.gtk_window() {
+                Ok(win) => {
+                    use gtk::prelude::*;
+                    // gtk_widget_set_opacity tidak selalu menulis properti
+                    // _NET_WM_WINDOW_OPACITY pada toplevel X11. GdkWindow
+                    // langsung menulisnya, jadi KWin benar-benar menghormati
+                    // opacity 0 sebelum jendela dipetakan.
+                    if let Some(gdk_window) = win.window() {
+                        gdk_window.set_opacity(opacity);
+                    } else {
+                        win.set_opacity(opacity);
+                    }
+                }
+                Err(err) => eprintln!("Comnyang: gtk_window radial gagal: {err}"),
+            }
+        }
+    });
+}
+
+#[cfg(not(target_os = "linux"))]
+fn set_radial_opacity(_app: &tauri::AppHandle, _opacity: f64) {}
+
+/// Tampilkan menu radial: jendela transparan seukuran monitor, ikon-ikon
+/// mengelilingi kucing. Teks hanya muncul saat ikon di-hover.
+#[tauri::command]
+fn show_radial_menu(app: tauri::AppHandle) -> Result<(), String> {
+    let main = app
+        .get_webview_window("main")
+        .ok_or("jendela kucing belum siap")?;
+    let radial = app
+        .get_webview_window("radial")
+        .ok_or("jendela menu belum siap")?;
+    let (cat_cx, cat_cy) =
+        cat_center_physical(&main, &app).ok_or("geometri kucing tidak tersedia")?;
+    let monitor = main
+        .monitor_from_point(cat_cx, cat_cy)
+        .ok()
+        .flatten()
+        .or_else(|| main.current_monitor().ok().flatten())
+        .ok_or("monitor tidak ditemukan")?;
+    let monitor_pos = monitor.position();
+    let monitor_size = monitor.size();
+    let dpr = monitor.scale_factor().max(0.1);
+    let cat_x = (cat_cx - monitor_pos.x as f64) / dpr;
+    let cat_y = (cat_cy - monitor_pos.y as f64) / dpr;
+
+    let pinned = *app.state::<AlwaysOnTop>().0.lock().unwrap();
+    let startup = *app.state::<StartupEnabled>().0.lock().unwrap();
+    let payload = serde_json::json!({
+        "catX": cat_x,
+        "catY": cat_y,
+        "screenW": monitor_size.width as f64 / dpr,
+        "screenH": monitor_size.height as f64 / dpr,
+        "pinned": pinned,
+        "startup": startup,
+    });
+    // Simpan sebelum show: halaman radial bisa memuat setelah event pertama
+    // dikirim, lalu mengambil payload ini lewat get_radial_state.
+    if let Ok(mut guard) = app.state::<RadialPayload>().0.lock() {
+        *guard = Some(payload.clone());
     }
 
-    window.popup_menu(&menu).map_err(|e| e.to_string())
+    let target_pos = tauri::PhysicalPosition::new(monitor_pos.x, monitor_pos.y);
+    let target_size = tauri::PhysicalSize::new(monitor_size.width, monitor_size.height);
+
+    #[cfg(target_os = "linux")]
+    {
+        // Jendela radial sudah dipetakan sejak startup dengan opacity
+        // sangat kecil. Jangan show/hide lagi: map ulang adalah sumber
+        // kedipan hitam WebKitGTK. Cukup aktifkan input, posisi, dan fokus.
+        if !radial.is_visible().unwrap_or(false) {
+            set_radial_opacity(&app, 0.01);
+            let _ = radial.show();
+        }
+        if radial.outer_size().ok() != Some(target_size)
+            || radial.outer_position().ok() != Some(target_pos)
+        {
+            let _ = radial.set_size(target_size);
+            let _ = radial.set_position(target_pos);
+        }
+        let _ = radial.set_always_on_top(true);
+        let _ = radial.set_ignore_cursor_events(false);
+        let _ = radial.set_focusable(true);
+        let _ = radial.set_focus();
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    {
+        // KWin mengabaikan set_position untuk jendela yang masih hidden,
+        // jadi pindahkan sekali lagi setelah show.
+        let _ = radial.set_size(target_size);
+        let _ = radial.set_position(target_pos);
+        let _ = radial.show();
+        let _ = radial.set_position(target_pos);
+        let _ = radial.set_size(target_size);
+        let _ = radial.set_always_on_top(true);
+        let _ = radial.set_focus();
+    }
+
+    // Sembunyikan bubble kucing supaya ikon tidak bertumpuk dengan teks.
+    let _ = app.emit_to("main", "radial-prepare", ());
+    let _ = app.emit_to("radial", "radial-open", payload);
+    Ok(())
+}
+
+/// Dipanggil frontend setelah frame menu pertama siap. Baru sekarang
+/// jendela diopacity-kan penuh dan diberi fokus.
+#[tauri::command]
+fn radial_ready(app: tauri::AppHandle) {
+    let open = app
+        .state::<RadialPayload>()
+        .0
+        .lock()
+        .map(|guard| guard.is_some())
+        .unwrap_or(false);
+    if !open {
+        return;
+    }
+    if let Some(radial) = app.get_webview_window("radial") {
+        set_radial_opacity(&app, 1.0);
+        let _ = radial.set_ignore_cursor_events(false);
+        let _ = radial.set_focusable(true);
+        let _ = radial.set_focus();
+    }
+}
+
+/// Dipanggil sekali saat halaman radial selesai dimuat. Opacity dinaikkan
+/// dari 0.01 ke 1 supaya WebKit sudah punya frame transparan yang siap
+/// sebelum menu pertama kali dibuka.
+#[tauri::command]
+fn radial_boot_ready(app: tauri::AppHandle) {
+    #[cfg(target_os = "linux")]
+    set_radial_opacity(&app, 1.0);
+    #[cfg(not(target_os = "linux"))]
+    let _ = &app;
+}
+
+#[tauri::command]
+fn get_radial_state(app: tauri::AppHandle) -> Option<serde_json::Value> {
+    app.state::<RadialPayload>()
+        .0
+        .lock()
+        .ok()
+        .and_then(|guard| guard.clone())
+}
+
+fn hide_radial_now(app: &tauri::AppHandle) {
+    if let Some(radial) = app.get_webview_window("radial") {
+        #[cfg(target_os = "linux")]
+        {
+            // Jangan hide: overlay tetap terpetakan, transparan, dan
+            // meneruskan klik. Dengan begitu membuka menu lagi tidak
+            // pernah memetakan ulang jendela WebKit (sumber kedipan).
+            let _ = radial.set_ignore_cursor_events(true);
+            let _ = radial.set_focusable(false);
+            // Overlay tidak boleh terus memegang fokus keyboard setelah
+            // ditutup. Kembalikan ke jendela kucing yang barusan dipakai.
+            if let Some(main) = app.get_webview_window("main") {
+                let _ = main.set_focus();
+            }
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            set_radial_opacity(app, 0.0);
+            let _ = radial.hide();
+        }
+    }
+    let was_open = app
+        .state::<RadialPayload>()
+        .0
+        .lock()
+        .map(|mut guard| guard.take().is_some())
+        .unwrap_or(false);
+    if was_open {
+        let _ = app.emit_to("main", "radial-closed", ());
+    }
+}
+
+#[tauri::command]
+fn hide_radial_menu(app: tauri::AppHandle) {
+    hide_radial_now(&app);
+}
+
+#[tauri::command]
+fn radial_action(app: tauri::AppHandle, id: String) -> Result<(), String> {
+    hide_radial_now(&app);
+    handle_menu_action(&app, &id);
+    Ok(())
 }
 
 fn menu_event_handler(app: &tauri::AppHandle, event: MenuEvent) {
-    let id = event.id().as_ref();
+    handle_menu_action(app, event.id().as_ref());
+}
+
+fn handle_menu_action(app: &tauri::AppHandle, id: &str) {
     let window = app.get_webview_window("main");
     match id {
         "quit" => app.exit(0),
@@ -1828,6 +2166,11 @@ fn show_player(app: tauri::AppHandle) -> Result<(), String> {
     #[cfg(not(target_os = "macos"))]
     {
         if let Some(window) = app.get_webview_window("player") {
+            // Di X11/KWin, show() bisa diabaikan kalau jendela pernah
+            // dibuat dengan visible:false lalu state internal Tauri masih
+            // menganggapnya terlihat. Siklus hide+show memaksa MapRequest
+            // baru sehingga panel pemutar benar-benar muncul.
+            let _ = window.hide();
             let _ = window.show();
             let _ = window.set_focus();
             return Ok(());
@@ -2317,6 +2660,7 @@ pub fn run() {
     builder
         .manage(AppWindow(Mutex::new(None)))
         .manage(PanelExpanded(Mutex::new(false)))
+        .manage(RadialPayload(Mutex::new(None)))
         .manage(CatHitbox(Mutex::new(None)))
         .manage(WindowDragging(Mutex::new(false)))
         .manage(CursorPassThrough(Mutex::new(false)))
@@ -2333,7 +2677,12 @@ pub fn run() {
         })))
         .invoke_handler(tauri::generate_handler![
             keep_on_top,
-            show_context_menu,
+            show_radial_menu,
+            hide_radial_menu,
+            get_radial_state,
+            radial_ready,
+            radial_boot_ready,
+            radial_action,
             make_panel_key,
             set_panel_expanded,
             show_water_log,
@@ -2363,6 +2712,33 @@ pub fn run() {
         .setup(|app| {
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+
+            // Menu radial: petakan sekali sejak awal dengan opacity sangat
+            // kecil. WebKitGTK melukis hitam satu frame saat jendela baru
+            // dipetakan; dengan memetakannya di awal lalu membiarkannya
+            // transparan, klik kanan tidak pernah memicu map ulang.
+            #[cfg(target_os = "linux")]
+            if let Some(radial) = app.get_webview_window("radial") {
+                let _ = radial.set_background_color(Some(tauri::window::Color(0, 0, 0, 0)));
+                if let Ok(win) = radial.gtk_window() {
+                    use gtk::prelude::*;
+                    win.realize();
+                    if let Some(gdk_window) = win.window() {
+                        gdk_window.set_opacity(0.01);
+                    }
+                }
+                let _ = radial.set_focusable(false);
+                let _ = radial.set_ignore_cursor_events(true);
+                let _ = radial.show();
+                let _ = radial.set_ignore_cursor_events(true);
+                if let Ok(Some(monitor)) = app.primary_monitor() {
+                    let pos = monitor.position();
+                    let size = monitor.size();
+                    let _ = radial.set_position(tauri::PhysicalPosition::new(pos.x, pos.y));
+                    let _ = radial.set_size(tauri::PhysicalSize::new(size.width, size.height));
+                }
+                let _ = radial.set_always_on_top(true);
+            }
 
             // 开机自启：默认开启（若 LaunchAgent 尚未写入则自动写入）。
             // 这样用户无需手动勾选，安装后即默认随系统启动。
@@ -2409,6 +2785,18 @@ pub fn run() {
                     let view = webview.inner();
                     if let Some(settings) = view.settings() {
                         settings.set_media_playback_requires_user_gesture(false);
+                    }
+                });
+            }
+
+            // Menu radial: Alt+F4 / close request cukup menyembunyikan
+            // overlay, bukan menutup aplikasi.
+            if let Some(radial_window) = app.get_webview_window("radial") {
+                let handle = app.handle().clone();
+                radial_window.on_window_event(move |event| {
+                    if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                        api.prevent_close();
+                        hide_radial_now(&handle);
                     }
                 });
             }
@@ -2523,6 +2911,8 @@ pub fn run() {
             {
                 start_notification_monitor(app.handle().clone());
                 start_notify_endpoint(app.handle().clone());
+                start_volume_monitor(app.handle().clone());
+                start_brightness_monitor(app.handle().clone());
             }
 
             Ok(())

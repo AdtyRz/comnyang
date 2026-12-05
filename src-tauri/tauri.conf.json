@@ -27,6 +27,21 @@
         "center": true
       },
       {
+        "label": "radial",
+        "title": "",
+        "url": "radial.html",
+        "width": 600,
+        "height": 400,
+        "resizable": false,
+        "decorations": false,
+        "transparent": true,
+        "shadow": false,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "visible": false,
+        "focus": false
+      },
+      {
         "label": "water-log",
         "title": "",
         "url": "water-log.html",

@@ -33,6 +33,8 @@ tauri-nspanel = { git = "https://github.com/ahkohd/tauri-nspanel", branch = "v2.
 x11-dl = "2.21"
 gtk = "0.18"
 webkit2gtk = "2.0"
+# Sinyal kecerahan layar dari KDE Plasma (org.kde.ScreenBrightness).
+dbus = "0.9"
 
 # ===== Windows 专属依赖 =====
 [target.'cfg(windows)'.dependencies]
