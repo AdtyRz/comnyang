@@ -5,7 +5,8 @@
   "windows": [
     "main",
     "water-log",
-    "player"
+    "player",
+    "settings"
   ],
   "permissions": [
     "core:default",

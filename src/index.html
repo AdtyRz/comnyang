@@ -2,7 +2,7 @@
 <html>
 <head>
   <meta charset="utf-8" />
-  <title>Desktop Pet</title>
+  <title>Kucing Desktop</title>
   <style>
     @font-face {
       font-family: "ArkPixel12";
@@ -22,6 +22,11 @@
       --jelly-damp: 0.8;
       --jelly-max-offset: 40px;
       --jelly-max-stretch: 0.3;
+      --pet-scale: 1;
+      --pet-size: 128px;
+      --pet-offset-x: 0px;
+      --pet-offset-y: 0px;
+      --bubble-shift-x: 0px;
     }
     html, body {
       margin: 0;
@@ -31,15 +36,29 @@
       width: 100%;
       height: 100%;
     }
+    /* Kucing dijangkar ke tepi bawah. Saat bubble panjang membuat jendela
+       meninggi ke atas, kucing tetap di posisi layar yang sama. */
     #pet-wrapper {
       position: fixed;
-      top: 96px;
-      left: calc(50% - 64px);
+      bottom: calc(81px + var(--pet-offset-y, 0px));
+      /* Saat jendela mentok tepi layar, kucing digeser di dalam jendela
+         supaya badannya bisa menyentuh tepi (KWin tidak mengizinkan jendela
+         keluar layar). Padding transparan kanvas boleh terpotong. */
+      left: calc(50% - 64px + var(--pet-offset-x, 0px));
       width: 128px;
       height: 128px;
-      transform-origin: center center;
+      transform-origin: 50% 100%;
       z-index: 50;
       pointer-events: none;
+    }
+    /* Skala terpisah dari transform jelly dragLoop supaya keduanya tidak
+       saling menimpa. Origin sama-sama di tengah-bawah. */
+    #pet-scale {
+      position: relative;
+      width: 128px;
+      height: 128px;
+      transform-origin: 50% 100%;
+      transform: scale(var(--pet-scale, 1));
     }
     #pet {
       width: 128px;
@@ -51,6 +70,18 @@
       pointer-events: auto;
     }
     #pet:active { cursor: grabbing; }
+    /* Crossfade pose: frame lama dibekukan di kanvas ini lalu memudar,
+       sehingga transisi jaga <-> tidur tidak "melompat". */
+    #pet-fade {
+      position: absolute;
+      inset: 0;
+      width: 128px;
+      height: 128px;
+      image-rendering: pixelated;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.34s ease;
+    }
 
     body.water-active #pet {
       animation: water-gulp 0.55s ease-out;
@@ -63,13 +94,10 @@
       100% { transform: scale(1); }
     }
 
-    body.pet-idle #pet { animation: idle-breathe 2.4s ease-in-out infinite; }
-    body.pet-blink #pet { animation: idle-blink 0.16s ease-in-out; }
-    body.pet-sleep #pet { animation: sleep-breathe 3.2s ease-in-out infinite; }
+    /* 低配机器上不做常驻 CSS 动画：待机/睡觉保持静态，
+       只保留眼睛重绘、偶发眨眼和一次性点击动画，避免 WebKit 持续重绘。 */
     body.pet-typing #pet { animation: typing-hop 0.18s ease-out; }
-    @keyframes idle-breathe { 0%,100% { transform: translateY(0) scaleY(1); } 50% { transform: translateY(-1px) scaleY(1.015); } }
-    @keyframes idle-blink { 0%,100% { transform: scaleY(1); } 45%,65% { transform: scaleY(0.86); } }
-    @keyframes sleep-breathe { 0%,100% { transform: translateY(1px) scaleY(0.96); } 50% { transform: translateY(2px) scaleY(0.985); } }
+    @keyframes typing-hop { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-2px); } }
 
     @keyframes pet-click-jelly {
       0% { transform: translateY(0) scale(1) scaleY(1); }
@@ -122,7 +150,7 @@
 
     #pomodoro-display {
       position: fixed;
-      top: 225px;
+      bottom: 61px;
       left: 50%;
       transform: translateX(calc(-50% + 0px));
       padding: 2px 10px;
@@ -147,7 +175,7 @@
 
     .pomodoro-btn {
       position: fixed;
-      top: 255px;
+      bottom: 28px;
       width: 24px;
       height: 22px;
       display: flex;
@@ -177,11 +205,16 @@
     #pomodoro-cancel-btn { left: 50%; transform: translateX(calc(-50% + 14px)); }
 
     #quote {
+      /* Bubble selalu menempel tepat di atas kepala kucing. Kucing
+         dijangkar bottom:81px, jadi jangkar bubble memakai tinggi kucing
+         yang sedang aktif — bukan top tetap yang menyisakan celah besar
+         saat kucing diperkecil. */
       position: fixed;
-      top: 22px;
-      left: 50%;
+      bottom: calc(81px + var(--pet-size, 128px) + 10px + var(--pet-offset-y, 0px));
+      left: calc(50% + var(--bubble-shift-x, 0px));
       transform: translateX(-50%);
-      max-width: 300px;
+      max-width: calc(100vw - 12px);
+      box-sizing: border-box;
       padding: 6px 10px;
       font-size: 12px;
       line-height: 1.5;
@@ -189,8 +222,10 @@
       font-weight: 700;
       letter-spacing: 0.3px;
       color: #2d3e50;
-      background: rgba(255, 255, 255, 0.94);
-      border: 2px solid #7b8c9d;
+      --bubble-bg: #ffffff;
+      --bubble-border: #7b8c9d;
+      background: var(--bubble-bg);
+      border: 2px solid var(--bubble-border);
       border-radius: 8px;
       text-align: center;
       box-shadow: 2px 2px 0 rgba(0, 0, 0, 0.35);
@@ -199,13 +234,84 @@
       transition: opacity 0.3s ease;
       z-index: 97;
     }
+    /* Ekor bubble: dua segitiga (garis luar + isi) yang menunjuk ke
+       tengah kepala kucing. --pet-tail-x digeser dari applySettings()
+       mengikuti skala kucing. */
+    #quote::before,
+    #quote::after {
+      content: "";
+      position: absolute;
+      top: 100%;
+      width: 0;
+      height: 0;
+      pointer-events: none;
+    }
+    #quote::before {
+      left: calc(50% + var(--pet-tail-x, -7.5px) - 9px);
+      border: 9px solid transparent;
+      border-top: 10px solid var(--bubble-border);
+      border-bottom: 0;
+    }
+    #quote::after {
+      left: calc(50% + var(--pet-tail-x, -7.5px) - 7px);
+      margin-top: -2px;
+      border: 7px solid transparent;
+      border-top: 10px solid var(--bubble-bg);
+      border-bottom: 0;
+    }
     #quote.show { opacity: 1; }
-    body.pomodoro-active #quote { top: 54px; }
+    /* Saat tidur meringkuk, tinggi visual kucing hanya ~66% kanvas.
+       Bubble ikut turun agar tetap menempel di atas kepala, bukan menggantung. */
+    body.pet-sleep #quote {
+      bottom: calc(81px + var(--pet-size, 128px) * 0.66 + 10px + var(--pet-offset-y, 0px));
+    }
+    /* Saat kucing ditarik ke tepi atas, tidak ada ruang untuk bubble di
+       atasnya. Bubble pindah ke bawah perut kucing dan ekornya mengarah
+       ke atas. */
+    body.bubble-below #quote {
+      bottom: auto;
+      top: calc(100vh - 81px - var(--pet-offset-y, 0px) + 10px);
+    }
+    body.bubble-below #quote::before,
+    body.bubble-below #quote::after {
+      top: auto;
+      bottom: 100%;
+    }
+    body.bubble-below #quote::before {
+      border-top: 0;
+      border-bottom: 10px solid var(--bubble-border);
+      margin-bottom: 0;
+    }
+    body.bubble-below #quote::after {
+      border-top: 0;
+      border-bottom: 10px solid var(--bubble-bg);
+      margin-top: 0;
+      margin-bottom: -2px;
+    }
+    #quote.bubble-notification {
+      box-sizing: border-box;
+      width: calc(100vw - 12px);
+      text-align: left;
+      white-space: pre-line;
+      font-size: 11px;
+      line-height: 1.45;
+      max-width: calc(100vw - 12px);
+      overflow-wrap: anywhere;
+      --bubble-bg: #fffbf0;
+      --bubble-border: #b58b4a;
+      box-shadow: 2px 2px 0 rgba(0, 0, 0, 0.4);
+    }
+    #quote.bubble-lyrics {
+      font-style: italic;
+      color: #33475b;
+      --bubble-bg: #eef8ff;
+      --bubble-border: #6d9dc5;
+    }
 
     #sleep-z {
       position: fixed;
-      top: 92px;
-      right: 66px;
+      bottom: calc(67px + var(--pet-size, 128px) + var(--pet-offset-y, 0px));
+      right: calc(66px - var(--pet-offset-x, 0px));
       color: #4f78c8;
       font-family: -apple-system, "PingFang SC", sans-serif;
       font-size: 18px;
@@ -220,17 +326,14 @@
     body.pet-sleep #sleep-z {
       opacity: 0.88;
       transform: translate(0, 0) scale(1);
-      animation: sleep-z 2.2s ease-in-out infinite;
-    }
-    @keyframes sleep-z {
-      0%,100% { transform: translate(0, 3px) scale(0.9); }
-      50% { transform: translate(4px, -2px) scale(1.08); }
+      bottom: calc(89px + var(--pet-size, 128px) * 0.66 + var(--pet-offset-y, 0px));
+      right: calc(54px - var(--pet-offset-x, 0px));
     }
 
 
     #name-dialog {
       position: fixed;
-      top: 180px;
+      bottom: 77px;
       left: 50%;
       transform: translateX(-50%);
       display: none;
@@ -283,7 +386,7 @@
     /* 通用设置弹窗：复用名字输入框的像素风格（白底圆角 + 深色按钮） */
     #settings-dialog {
       position: fixed;
-      top: 130px;
+      bottom: 77px;
       left: 50%;
       transform: translateX(-50%);
       display: none;
@@ -402,10 +505,13 @@
 </head>
 <body>
   <div id="pomodoro-display">25:00</div>
-  <button id="pomodoro-pause-btn" class="pomodoro-btn" title="暂停/继续" aria-label="暂停/继续">⏸</button>
-  <button id="pomodoro-cancel-btn" class="pomodoro-btn" title="取消" aria-label="取消">✕</button>
+  <button id="pomodoro-pause-btn" class="pomodoro-btn" title="Jeda/Lanjutkan" aria-label="Jeda/Lanjutkan">⏸</button>
+  <button id="pomodoro-cancel-btn" class="pomodoro-btn" title="Batal" aria-label="Batal">✕</button>
   <div id="pet-wrapper">
-    <canvas id="pet"></canvas>
+    <div id="pet-scale">
+      <canvas id="pet"></canvas>
+      <canvas id="pet-fade" width="128" height="128" aria-hidden="true"></canvas>
+    </div>
   </div>
   <div id="sleep-z" aria-hidden="true">Z</div>
   <div id="toast"></div>
@@ -413,7 +519,7 @@
 
   <!-- 名字输入弹窗：窗口顶边不动向下扩大，输入框固定在猫正下方 -->
   <div id="name-dialog">
-    <input id="name-input" type="text" maxlength="10" placeholder="输入名字" autocomplete="off" />
+    <input id="name-input" type="text" maxlength="10" placeholder="Ketik nama" autocomplete="off" />
     <div class="dialog-buttons">
       <button id="name-ok" class="primary">OK</button>
       <button id="name-cancel">×</button>
@@ -428,9 +534,9 @@
       <span class="settings-label" id="settings-unit"></span>
     </div>
     <div class="settings-row" id="settings-row2" style="display:none">
-      <span class="settings-label">提醒间隔</span>
+      <span class="settings-label">Interval pengingat</span>
       <input id="settings-input2" type="text" autocomplete="off" />
-      <span class="settings-label">分钟</span>
+      <span class="settings-label">menit</span>
     </div>
     <div class="settings-buttons">
       <button id="settings-ok">OK</button>
@@ -440,9 +546,9 @@
 
   <!-- 小猫选择弹窗（中文）：右键菜单「更换小猫」打开，选择后 localStorage 持久化 -->
   <div id="cat-dialog">
-    <div class="cat-title">选择你的小猫</div>
+    <div class="cat-title">Pilih kucingmu</div>
     <div class="cat-grid"></div>
-    <button class="cat-close">关闭</button>
+    <button class="cat-close">Tutup</button>
   </div>
 
   <script src="./cat-breeds.js"></script>

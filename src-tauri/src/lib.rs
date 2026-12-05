@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::time::Duration; // macOS/Windows 的 start_refresh_loop 都用它 sleep 光标轮询
 use tauri::menu::CheckMenuItem;
 use tauri::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::command;
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{Emitter, LogicalSize, Manager, Size, WebviewWindow};
@@ -44,6 +44,15 @@ struct TrayPinItem(Mutex<Option<CheckMenuItem<tauri::Wry>>>);
 /// 开机自启开关状态。
 struct StartupEnabled(Mutex<bool>);
 
+/// Area input yang sedang aktif di jendela kucing: "cat" (hanya badan kucing)
+/// atau "full" (seluruh jendela, saat dialog/pomodoro terbuka).
+struct PetInputMode(Mutex<String>);
+
+/// Pergeseran kucing di dalam jendela (CSS px). x positif = ke kanan,
+/// y positif = ke atas. Dipakai agar kucing bisa menempel ke tepi layar
+/// meskipun KWin menahan jendela tetap di dalam work area.
+struct PetOffset(Mutex<(f64, f64)>);
+
 const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 // 窗口固定尺寸 260×305：启动后永不 resize/移动（避免 WKWebView 重排导致猫闪烁）。
 // 宽度 = 名字输入框 258px 左右各多 1px；高度 = 金色输入框底部 290px + 15px 间距。
@@ -51,6 +60,139 @@ const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 // 猫下方 224~305px 为番茄钟倒计时/按钮、名字输入框区域。
 const WINDOW_WIDTH: f64 = 260.0;
 const WINDOW_HEIGHT: f64 = 305.0;
+/// Jarak badan kucing dari tepi bawah jendela. Semua elemen yang menempel
+/// pada kucing memakai jangkar bawah ini agar jendela bisa meninggi ke atas
+/// (untuk notifikasi panjang) tanpa menggeser kucing di layar.
+const CAT_BOTTOM_PX: f64 = 81.0;
+const CAT_SIZE_PX: f64 = 128.0;
+const MAX_PET_WINDOW_HEIGHT: f64 = 620.0;
+const SETTINGS_WIDTH: f64 = 540.0;
+const SETTINGS_HEIGHT: f64 = 660.0;
+
+/// Konfigurasi yang bisa diubah dari panel pengaturan. Disimpan sebagai JSON
+/// di ~/.config/comnyang/settings.json supaya bertahan dan bisa dibaca Rust
+/// (autostart, ukuran input kucing, selalu di atas).
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase", default)]
+struct AppSettings {
+    scale: f64,
+    notification_sec: u64,
+    urgent_sec: u64,
+    water_interval_min: u64,
+    water_amount_ml: u64,
+    water_goal_ml: u64,
+    water_start_hour: u64,
+    water_end_hour: u64,
+    stretch_interval_min: u64,
+    always_on_top: bool,
+    sound_enabled: bool,
+    lyrics_enabled: bool,
+    notifications_enabled: bool,
+    quotes_enabled: bool,
+    autostart: bool,
+    /// Jeda (detik) mengetik cepat sebelum kucing benar-benar marah.
+    anger_delay_sec: f64,
+    /// Nama panggilan kucing (ditampilkan di header panel pengaturan).
+    cat_name: String,
+    /// ID breed aktif; harus salah satu dari CAT_BREEDS di frontend.
+    cat_breed: String,
+    /// Suara notifikasi: meow | meow-alert | purring | slap | none | custom.
+    notification_sound: String,
+}
+
+impl Default for AppSettings {
+    fn default() -> Self {
+        Self {
+            scale: 1.0,
+            notification_sec: 8,
+            urgent_sec: 12,
+            water_interval_min: 45,
+            water_amount_ml: 200,
+            water_goal_ml: 2000,
+            water_start_hour: 8,
+            water_end_hour: 23,
+            stretch_interval_min: 60,
+            always_on_top: true,
+            sound_enabled: true,
+            lyrics_enabled: true,
+            notifications_enabled: true,
+            quotes_enabled: true,
+            autostart: false,
+            anger_delay_sec: 1.5,
+            cat_name: String::new(),
+            // Kosong = belum pernah dipilih dari panel; frontend memakai
+            // ras yang tersimpan di localStorage agar pilihan lama tidak hilang.
+            cat_breed: String::new(),
+            notification_sound: "meow".to_string(),
+        }
+    }
+}
+
+impl AppSettings {
+    fn normalize(&mut self) {
+        self.scale = self.scale.clamp(0.5, 1.5);
+        self.anger_delay_sec = self.anger_delay_sec.clamp(0.0, 10.0);
+        self.cat_name = self
+            .cat_name
+            .trim()
+            .chars()
+            .take(20)
+            .collect::<String>();
+        self.cat_breed = self
+            .cat_breed
+            .trim()
+            .to_lowercase()
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
+            .take(32)
+            .collect();
+        let sound = self.notification_sound.trim().to_lowercase();
+        self.notification_sound = match sound.as_str() {
+            "meow-alert" => "meow-alert",
+            "purring" => "purring",
+            "slap" => "slap",
+            "none" => "none",
+            "custom" => "custom",
+            _ => "meow",
+        }
+        .to_string();
+        self.notification_sec = self.notification_sec.clamp(3, 60);
+        self.urgent_sec = self.urgent_sec.clamp(3, 120);
+        self.water_interval_min = self.water_interval_min.clamp(1, 240);
+        self.water_amount_ml = self.water_amount_ml.clamp(50, 2000);
+        self.water_goal_ml = self.water_goal_ml.clamp(250, 10000);
+        self.water_start_hour = self.water_start_hour.min(23);
+        self.water_end_hour = self.water_end_hour.clamp(1, 24);
+        if self.water_end_hour <= self.water_start_hour {
+            self.water_end_hour = (self.water_start_hour + 1).min(24);
+        }
+        self.stretch_interval_min = self.stretch_interval_min.clamp(5, 480);
+    }
+}
+
+fn settings_path() -> std::path::PathBuf {
+    let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
+    std::path::PathBuf::from(home).join(".config/comnyang/settings.json")
+}
+
+fn load_settings() -> AppSettings {
+    let mut settings = std::fs::read_to_string(settings_path())
+        .ok()
+        .and_then(|raw| serde_json::from_str::<AppSettings>(&raw).ok())
+        .unwrap_or_default();
+    settings.normalize();
+    settings
+}
+
+fn save_settings_file(settings: &AppSettings) -> Result<(), String> {
+    let path = settings_path();
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("Gagal membuat folder pengaturan: {e}"))?;
+    }
+    let raw = serde_json::to_string_pretty(settings)
+        .map_err(|e| format!("Gagal menyimpan pengaturan: {e}"))?;
+    std::fs::write(&path, raw).map_err(|e| format!("Gagal menulis pengaturan: {e}"))
+}
 
 // macOS LaunchAgent 文件名：com.comnyang.app.plist（仅 macOS 用）
 #[cfg(target_os = "macos")]
@@ -176,6 +318,7 @@ fn start_refresh_loop(app_handle: tauri::AppHandle) {
 //   - 光标落在透明区 → 开启穿透（ignore=true），鼠标点击直接穿透到下层应用。
 // 为什么不能在 JS 里做：穿透开启时 WebView 收不到任何鼠标事件，只能由 Rust 侧
 // 独立轮询光标来判定。
+#[allow(dead_code)]
 fn update_cursor_passthrough(window: &tauri::WebviewWindow, screen_x: f64, screen_y: f64) {
     let app_handle = window.app_handle();
     let dragging = *app_handle.state::<WindowDragging>().0.lock().unwrap();
@@ -215,10 +358,158 @@ fn left_button_down() -> bool {
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
     (unsafe { GetAsyncKeyState(0x01) } & i16::MIN) != 0
 }
-#[cfg(not(any(target_os = "macos", windows)))]
+#[cfg(target_os = "linux")]
+static LEFT_BUTTON_DOWN: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(target_os = "linux")]
+fn left_button_down() -> bool {
+    LEFT_BUTTON_DOWN.load(std::sync::atomic::Ordering::Relaxed)
+}
+#[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
 fn left_button_down() -> bool {
     false
 }
+
+// Linux/X11: X11 windows can be positioned freely, unlike native Wayland
+// surfaces. Run the app with GDK_BACKEND=x11 so it becomes an XWayland client;
+// KWin forwards pointer motion to XWayland even when the cursor is over a
+// native Wayland window, so XQueryPointer still returns the real cursor.
+#[cfg(target_os = "linux")]
+fn make_panel_float_on_top(window: &tauri::WebviewWindow) {
+    let _ = window.set_always_on_top(true);
+}
+
+#[cfg(target_os = "linux")]
+fn start_refresh_loop(app_handle: tauri::AppHandle) {
+    use std::sync::atomic::Ordering;
+    use x11_dl::xlib;
+
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(500));
+
+        let xlib = match xlib::Xlib::open() {
+            Ok(x) => x,
+            Err(err) => {
+                eprintln!("Comnyang: cannot load libX11 for cursor tracking: {err}");
+                return;
+            }
+        };
+        let display = unsafe { (xlib.XOpenDisplay)(std::ptr::null()) };
+        if display.is_null() {
+            eprintln!("Comnyang: cannot open X display for cursor tracking");
+            return;
+        }
+        let root = unsafe { (xlib.XDefaultRootWindow)(display) };
+
+        // Only wake the webview when the pointer actually moves (or shortly
+        // after it stops, so the eyes can settle). A stationary cursor costs
+        // almost nothing instead of 30 wakeups per second.
+        let mut last_x: std::os::raw::c_int = -1;
+        let mut last_y: std::os::raw::c_int = -1;
+        let mut last_down = false;
+        let mut last_move = std::time::Instant::now() - Duration::from_secs(10);
+        let mut idle_ticks: u32 = 0;
+        loop {
+            // Poll fast even while idle: a click can arrive immediately after
+            // the pointer enters the cat, and the window must stop being
+            // click-through before that click is delivered.
+            std::thread::sleep(Duration::from_millis(33));
+
+            let mut root_ret: xlib::Window = 0;
+            let mut child_ret: xlib::Window = 0;
+            let mut root_x: std::os::raw::c_int = 0;
+            let mut root_y: std::os::raw::c_int = 0;
+            let mut win_x: std::os::raw::c_int = 0;
+            let mut win_y: std::os::raw::c_int = 0;
+            let mut mask: std::os::raw::c_uint = 0;
+
+            let ok = unsafe {
+                (xlib.XQueryPointer)(
+                    display,
+                    root,
+                    &mut root_ret,
+                    &mut child_ret,
+                    &mut root_x,
+                    &mut root_y,
+                    &mut win_x,
+                    &mut win_y,
+                    &mut mask,
+                )
+            };
+            if ok == 0 {
+                continue;
+            }
+
+            // Button1Mask (1 << 8) tells us whether the left mouse button is
+            // held, so dragging keeps the window interactive.
+            let left_down = (mask & (1 << 8)) != 0;
+            LEFT_BUTTON_DOWN.store(left_down, Ordering::Relaxed);
+
+            let moved = root_x != last_x || root_y != last_y;
+            let down_changed = left_down != last_down;
+            if moved {
+                last_x = root_x;
+                last_y = root_y;
+                last_move = std::time::Instant::now();
+            }
+            last_down = left_down;
+
+            let emit_cursor = moved || down_changed || last_move.elapsed() < Duration::from_millis(3000);
+            // Re-assert always-on-top about every 2 seconds, even while idle.
+            let reassert_top = idle_ticks % 60 == 0;
+            idle_ticks = idle_ticks.wrapping_add(1);
+
+            let x = root_x as f64;
+            let y = root_y as f64;
+
+            // Click-through is now a *static* X11 input shape around the cat
+            // (see apply_pet_input_shape). It never flips based on cursor
+            // polling, so a fast click can no longer race the 33 ms poll and
+            // fall through to the desktop. This thread only feeds cursor
+            // positions for eye/body animation and re-asserts always-on-top.
+            if !emit_cursor && !reassert_top {
+                continue;
+            }
+
+            let h = app_handle.clone();
+            let _ = app_handle.run_on_main_thread(move || {
+                if let Some(window) = h.get_webview_window("main") {
+                    if reassert_top {
+                        make_panel_float_on_top(&window);
+                        // KWin can recreate the backing window after a
+                        // workspace/scale change; re-apply the input shape.
+                        let mode = h.state::<PetInputMode>().0.lock().unwrap().clone();
+                        let scale = load_settings().scale;
+                        apply_pet_input_shape(&window, &mode, scale);
+                    }
+
+                    if emit_cursor {
+                        if let (Ok(position), Ok(size)) =
+                            (window.outer_position(), window.outer_size())
+                        {
+                            let center_x = position.x as f64 + size.width as f64 / 2.0;
+                            let center_y = position.y as f64 + size.height as f64 / 2.0;
+                            let _ = h.emit(
+                                "cursor-position",
+                                serde_json::json!({
+                                    "x": x,
+                                    "y": y,
+                                    "dx": x - center_x,
+                                    "dy": y - center_y,
+                                    "down": left_down
+                                }),
+                            );
+                        }
+                    }
+                }
+            });
+        }
+    });
+}
+
+#[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
+fn start_refresh_loop(_app_handle: tauri::AppHandle) {}
 
 // ========== Windows 光标轮询（驱动眼睛转动 + 身体形变） ==========
 // macOS 用 CoreGraphics 每 16ms 读一次光标并 emit "cursor-position"；
@@ -354,30 +645,285 @@ fn startup_enabled() -> bool {
     launch_agent_path().exists()
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
+fn autostart_path() -> std::path::PathBuf {
+    let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
+    std::path::PathBuf::from(home).join(".config/autostart/comnyang.desktop")
+}
+
+#[cfg(target_os = "linux")]
+fn startup_enabled() -> bool {
+    autostart_path().exists()
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 fn startup_enabled() -> bool {
     false
 }
 
-#[cfg(not(target_os = "macos"))]
+/// Linux: write ~/.config/autostart/comnyang.desktop. The app must run as an
+/// XWayland client (GDK_BACKEND=x11) because native Wayland clients cannot
+/// position their own windows, which the pet needs for dragging.
+#[cfg(target_os = "linux")]
+fn write_launch_agent(enabled: bool) -> std::io::Result<()> {
+    let path = autostart_path();
+    if !enabled {
+        if path.exists() {
+            std::fs::remove_file(path)?;
+        }
+        return Ok(());
+    }
+
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+
+    let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
+    let installed = std::path::PathBuf::from(&home).join(".local/bin/comnyang");
+    let exe = if installed.exists() {
+        installed
+    } else {
+        std::env::current_exe()?
+    };
+
+    let content = format!(
+        "[Desktop Entry]\n\
+         Type=Application\n\
+         Name=Comnyang\n\
+         Comment=Kucing piksel di desktop\n\
+         Exec=env GDK_BACKEND=x11 \"{}\"\n\
+         Terminal=false\n\
+         NoDisplay=false\n\
+         X-GNOME-Autostart-enabled=true\n",
+        exe.display()
+    );
+    std::fs::write(path, content)
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 fn write_launch_agent(_enabled: bool) -> std::io::Result<()> {
     Ok(())
 }
 
 fn set_startup(enabled: bool) -> Result<(), String> {
-    write_launch_agent(enabled).map_err(|e| format!("设置开机自启失败: {e}"))
+    write_launch_agent(enabled).map_err(|e| format!("Gagal mengatur autostart: {e}"))
+}
+
+/// Work area (tanpa panel/taskbar) dalam piksel fisik.
+///
+/// Di XWayland, `Monitor::work_area()` dari GDK bisa ngawur: di mesin ini
+/// layar 1366x768 dilaporkan punya work area 1006x771, sehingga jendela
+/// "tertengah" di 373,233 dan sebagian isi panel pengaturan terpotong.
+/// Kalau hasil GDK tidak masuk akal, baca `_NET_WORKAREA` langsung dari X11.
+fn work_area_for(window: &WebviewWindow) -> Option<(i32, i32, i32, i32)> {
+    let monitor = window
+        .current_monitor()
+        .ok()
+        .flatten()
+        .or_else(|| window.primary_monitor().ok().flatten())?;
+    let mp = monitor.position();
+    let ms = monitor.size();
+    let wa = monitor.work_area();
+    let (wx, wy, ww, wh) = (
+        wa.position.x,
+        wa.position.y,
+        wa.size.width as i32,
+        wa.size.height as i32,
+    );
+    let sane = ww > 0
+        && wh > 0
+        && wx >= mp.x
+        && wy >= mp.y
+        && wx + ww <= mp.x + ms.width as i32
+        && wy + wh <= mp.y + ms.height as i32;
+    if sane {
+        return Some((wx, wy, ww, wh));
+    }
+    #[cfg(target_os = "linux")]
+    if let Some(area) = x11_work_area() {
+        return Some(area);
+    }
+    Some((mp.x, mp.y, ms.width as i32, ms.height as i32))
+}
+
+#[cfg(target_os = "linux")]
+fn x11_work_area() -> Option<(i32, i32, i32, i32)> {
+    use x11_dl::xlib;
+
+    let xlib = xlib::Xlib::open().ok()?;
+    unsafe {
+        let display = (xlib.XOpenDisplay)(std::ptr::null());
+        if display.is_null() {
+            return None;
+        }
+        let root = (xlib.XDefaultRootWindow)(display);
+        let atom = (xlib.XInternAtom)(display, b"_NET_WORKAREA\0".as_ptr() as *const _, 0);
+        let mut actual_type: xlib::Atom = 0;
+        let mut actual_format: std::os::raw::c_int = 0;
+        let mut nitems: std::os::raw::c_ulong = 0;
+        let mut bytes_after: std::os::raw::c_ulong = 0;
+        let mut prop: *mut std::os::raw::c_uchar = std::ptr::null_mut();
+        let status = (xlib.XGetWindowProperty)(
+            display,
+            root,
+            atom,
+            0,
+            4,
+            0,
+            xlib::XA_CARDINAL,
+            &mut actual_type,
+            &mut actual_format,
+            &mut nitems,
+            &mut bytes_after,
+            &mut prop,
+        );
+        let mut out = None;
+        if status == 0 && !prop.is_null() && nitems >= 4 && actual_format == 32 {
+            let values = prop as *const std::os::raw::c_long;
+            let (x, y, w, h) = (*values, *values.add(1), *values.add(2), *values.add(3));
+            if w > 0 && h > 0 {
+                out = Some((x as i32, y as i32, w as i32, h as i32));
+            }
+        }
+        if !prop.is_null() {
+            (xlib.XFree)(prop as *mut std::os::raw::c_void);
+        }
+        (xlib.XCloseDisplay)(display);
+        out
+    }
 }
 
 fn center_window(window: &WebviewWindow) {
-    if let Ok(Some(monitor)) = window.primary_monitor() {
-        let size = window.outer_size().unwrap_or_default();
-        let x = monitor.position().x + (monitor.size().width - size.width) as i32 / 2;
-        let y = monitor.position().y + (monitor.size().height - size.height) as i32 / 2;
-        let _ = window.set_position(tauri::Position::Physical(tauri::PhysicalPosition::new(
-            x, y,
-        )));
+    let size = window.outer_size().unwrap_or_default();
+    let Some((ax, ay, aw, ah)) = work_area_for(window) else {
+        return;
+    };
+    let max_x = ax + (aw - size.width as i32).max(0);
+    let max_y = ay + (ah - size.height as i32).max(0);
+    let x = (ax + (aw - size.width as i32) / 2).clamp(ax, max_x);
+    let y = (ay + (ah - size.height as i32) / 2).clamp(ay, max_y);
+    eprintln!(
+        "Comnyang: center size={}x{} area=({ax},{ay},{aw}x{ah}) -> ({x},{y})",
+        size.width, size.height
+    );
+    let _ = window.set_position(tauri::Position::Physical(tauri::PhysicalPosition::new(
+        x, y,
+    )));
+}
+
+/// Pusatkan memakai ukuran *target* (logical), bukan outer_size() yang bisa
+/// masih berisi ukuran lama karena set_size() diproses asinkron oleh GTK.
+/// Tanpa ini jendela 260×305 sempat dipusatkan sebagai 619×338 lalu meleset.
+fn center_window_sized(window: &WebviewWindow, logical_w: f64, logical_h: f64) {
+    let Some((ax, ay, aw, ah)) = work_area_for(window) else {
+        return;
+    };
+    let scale = window.scale_factor().unwrap_or(1.0);
+    let w = (logical_w * scale).round() as i32;
+    let h = (logical_h * scale).round() as i32;
+    let max_x = ax + (aw - w).max(0);
+    let max_y = ay + (ah - h).max(0);
+    let x = (ax + (aw - w) / 2).clamp(ax, max_x);
+    let y = (ay + (ah - h) / 2).clamp(ay, max_y);
+    eprintln!(
+        "Comnyang: center target={w}x{h} area=({ax},{ay},{aw}x{ah}) -> ({x},{y})"
+    );
+    let _ = window.set_position(tauri::Position::Physical(tauri::PhysicalPosition::new(
+        x, y,
+    )));
+}
+
+/// Keep the click-through hitbox in sync after a programmatic window move.
+/// The hitbox is the whole window, expressed in logical screen pixels (the
+/// same convention the cursor poller uses).
+fn sync_hitbox_from_window(app: &tauri::AppHandle, window: &WebviewWindow) {
+    if let (Ok(pos), Ok(size)) = (window.outer_position(), window.outer_size()) {
+        let scale = window.scale_factor().unwrap_or(1.0);
+        let next = Some((
+            pos.x as f64 / scale,
+            pos.y as f64 / scale,
+            size.width as f64 / scale,
+            size.height as f64 / scale,
+        ));
+        if let Ok(mut guard) = app.state::<CatHitbox>().0.lock() {
+            *guard = next;
+        }
     }
 }
+
+/// Linux/X11: pasang *input shape* statis. Hanya area kucing yang menerima
+/// klik; sisa jendela transparan tetap meneruskan klik ke aplikasi di bawah.
+/// Ini menggantikan polling 33 ms + set_ignore_cursor_events yang menyebabkan
+/// klik cepat kadang "jatuh" ke desktop sebelum bentuk jendela berubah.
+#[cfg(target_os = "linux")]
+fn apply_pet_input_shape(window: &WebviewWindow, mode: &str, scale: f64) {
+    use gtk::prelude::*;
+
+    let gtk_window = match window.gtk_window() {
+        Ok(w) => w,
+        Err(_) => return,
+    };
+    let gdk_window = match gtk_window.window() {
+        Some(w) => w,
+        None => return,
+    };
+
+    let scale = scale.clamp(0.5, 1.5);
+    let dpi = window.scale_factor().unwrap_or(1.0);
+    let logical_w = window
+        .inner_size()
+        .map(|s| s.width as f64 / dpi)
+        .unwrap_or(WINDOW_WIDTH);
+    let logical_h = window
+        .inner_size()
+        .map(|s| s.height as f64 / dpi)
+        .unwrap_or(WINDOW_HEIGHT);
+
+    if mode == "full" {
+        // gdk 0.18 tidak menerima NULL; region penuh = setara reset ke
+        // seluruh jendela (dialog/pomodoro butuh semua tombol bisa diklik).
+        let full = gtk::cairo::Region::create_rectangle(&gtk::cairo::RectangleInt::new(
+            0,
+            0,
+            logical_w.round().max(1.0) as i32,
+            logical_h.round().max(1.0) as i32,
+        ));
+        gdk_window.input_shape_combine_region(&full, 0, 0);
+        return;
+    }
+    let cat_w = CAT_SIZE_PX * scale;
+    let cat_h = CAT_SIZE_PX * scale;
+    let (off_x, off_y) = {
+        let state = window.app_handle().state::<PetOffset>();
+        let guard = state.0.lock().unwrap();
+        *guard
+    };
+    let cat_cx = logical_w / 2.0 + off_x;
+    // Kucing dijangkar ke tepi bawah (bottom: 81px) dan diskalakan dari
+    // titik tengah-bawah. Offset y positif menggeser kucing ke atas.
+    let cat_cy = logical_h - CAT_BOTTOM_PX - off_y - cat_h / 2.0;
+
+    // Padding cukup untuk ekor/head-tilt/body stretch (hingga ~30%) tanpa
+    // membuat area klik selebar jendela.
+    let pad_x = 22.0;
+    let pad_top = 30.0;
+    let pad_bottom = 18.0;
+    let x = (cat_cx - cat_w / 2.0 - pad_x).max(0.0);
+    let y = (cat_cy - cat_h / 2.0 - pad_top).max(0.0);
+    let w = (cat_w + pad_x * 2.0).min(logical_w - x);
+    let h = (cat_h + pad_top + pad_bottom).min(logical_h - y);
+
+    let region = gtk::cairo::Region::create_rectangle(&gtk::cairo::RectangleInt::new(
+        x.round() as i32,
+        y.round() as i32,
+        w.round().max(1.0) as i32,
+        h.round().max(1.0) as i32,
+    ));
+    gdk_window.input_shape_combine_region(&region, 0, 0);
+}
+
+#[cfg(not(target_os = "linux"))]
+fn apply_pet_input_shape(_window: &WebviewWindow, _mode: &str, _scale: f64) {}
 
 fn set_window_panel_mode(_window: &WebviewWindow, _expanded: bool) -> tauri::Result<()> {
     Ok(())
@@ -387,6 +933,340 @@ fn set_window_panel_mode(_window: &WebviewWindow, _expanded: bool) -> tauri::Res
 // 菜单
 // ============================================================
 
+/// Linux: listen to desktop notifications without replacing Plasma's
+/// notification server. `busctl monitor` is read-only: every Notify method
+/// call is forwarded to the cat's bubble, while KDE still shows its own popup.
+#[cfg(target_os = "linux")]
+fn start_notification_monitor(app: tauri::AppHandle) {
+    use std::io::{BufRead, BufReader};
+    use std::process::Stdio;
+
+    std::thread::spawn(move || loop {
+        let child = std::process::Command::new("busctl")
+            .args([
+                "--user",
+                "monitor",
+                "--json=short",
+                "org.freedesktop.Notifications",
+            ])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn();
+
+        let mut child = match child {
+            Ok(child) => child,
+            Err(err) => {
+                eprintln!("Comnyang: busctl monitor tidak tersedia: {err}");
+                std::thread::sleep(Duration::from_secs(10));
+                continue;
+            }
+        };
+
+        if let Some(stdout) = child.stdout.take() {
+            for line in BufReader::new(stdout).lines() {
+                let Ok(line) = line else { break };
+                if !line.contains("\"member\":\"Notify\"") {
+                    continue;
+                }
+                let Ok(value) = serde_json::from_str::<serde_json::Value>(&line) else {
+                    continue;
+                };
+                let payload = &value["payload"];
+                let Some(data) = payload["data"].as_array() else {
+                    continue;
+                };
+
+                let app_name = data.first().and_then(|v| v.as_str()).unwrap_or("");
+                let summary = data.get(3).and_then(|v| v.as_str()).unwrap_or("");
+                let body = data.get(4).and_then(|v| v.as_str()).unwrap_or("");
+                if summary.is_empty() && body.is_empty() {
+                    continue;
+                }
+
+                let hints = data.get(6);
+                let hint_str = |key: &str| -> String {
+                    hints
+                        .and_then(|h| h.get(key))
+                        .and_then(|v| v.get("data"))
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string()
+                };
+                let urgency = hints
+                    .and_then(|h| h.get("urgency"))
+                    .and_then(|v| v.get("data"))
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(1);
+
+                let _ = app.emit(
+                    "desktop-notification",
+                    serde_json::json!({
+                        "app": app_name,
+                        "summary": summary,
+                        "body": body,
+                        "urgency": urgency,
+                        "category": hint_str("category"),
+                        "desktopEntry": hint_str("desktop-entry"),
+                    }),
+                );
+            }
+        }
+
+        let _ = child.kill();
+        let _ = child.wait();
+        std::thread::sleep(Duration::from_secs(5));
+    });
+}
+
+/// Linux: tiny localhost endpoint used by the OpenCode plugin to make the cat
+/// announce that a task finished. POST /notify with JSON
+/// { app, type, title, body }. GET /health answers for quick checks.
+#[cfg(target_os = "linux")]
+fn start_notify_endpoint(app: tauri::AppHandle) {
+    use std::io::{Read, Write};
+
+    fn respond(stream: &mut std::net::TcpStream, status: &str, body: &str) {
+        let response = format!(
+            "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        let _ = stream.write_all(response.as_bytes());
+    }
+
+    std::thread::spawn(move || {
+        let listener = loop {
+            match std::net::TcpListener::bind("127.0.0.1:39876") {
+                Ok(listener) => break listener,
+                Err(err) => {
+                    eprintln!("Comnyang: tidak bisa bind 127.0.0.1:39876: {err}");
+                    std::thread::sleep(Duration::from_secs(5));
+                }
+            }
+        };
+
+        for stream in listener.incoming() {
+            let mut stream = match stream {
+                Ok(stream) => stream,
+                Err(_) => continue,
+            };
+            let app = app.clone();
+
+            std::thread::spawn(move || {
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+
+                let mut buf = Vec::new();
+                let mut chunk = [0u8; 4096];
+                let mut header_end = None;
+                while buf.len() < 64 * 1024 {
+                    match stream.read(&mut chunk) {
+                        Ok(0) => break,
+                        Ok(n) => {
+                            buf.extend_from_slice(&chunk[..n]);
+                            if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                                header_end = Some(pos + 4);
+                                break;
+                            }
+                        }
+                        Err(_) => break,
+                    }
+                }
+
+                let Some(header_end) = header_end else {
+                    respond(&mut stream, "400 Bad Request", "{\"error\":\"bad request\"}");
+                    return;
+                };
+
+                let head = String::from_utf8_lossy(&buf[..header_end]).to_string();
+                let mut lines = head.lines();
+                let request_line = lines.next().unwrap_or("");
+                let mut parts = request_line.split_whitespace();
+                let method = parts.next().unwrap_or("");
+                let path = parts.next().unwrap_or("");
+
+                let content_length = lines
+                    .filter_map(|line| line.split_once(':'))
+                    .find(|(key, _)| key.eq_ignore_ascii_case("content-length"))
+                    .and_then(|(_, value)| value.trim().parse::<usize>().ok())
+                    .unwrap_or(0);
+
+                let mut body = buf[header_end..].to_vec();
+                while body.len() < content_length {
+                    match stream.read(&mut chunk) {
+                        Ok(0) => break,
+                        Ok(n) => body.extend_from_slice(&chunk[..n]),
+                        Err(_) => break,
+                    }
+                }
+
+                if method == "GET" && path == "/health" {
+                    respond(&mut stream, "200 OK", "{\"ok\":true}");
+                    return;
+                }
+                // Bantuan lokal untuk pengujian/otomasi: buka/tutup panel
+                // pengaturan dan baca settings aktif tanpa menyentuh UI.
+                if method == "GET" && (path == "/settings" || path == "/show-settings") {
+                    match show_settings(app.clone()) {
+                        Ok(()) => respond(&mut stream, "200 OK", "{\"ok\":true}"),
+                        Err(err) => respond(
+                            &mut stream,
+                            "500 Internal Server Error",
+                            &format!("{{\"error\":\"{}\"}}", err.replace('"', "'")),
+                        ),
+                    }
+                    return;
+                }
+                if method == "GET" && (path == "/hide-settings" || path == "/close-settings") {
+                    let _ = hide_settings(app.clone());
+                    respond(&mut stream, "200 OK", "{\"ok\":true}");
+                    return;
+                }
+                if method == "GET" && path == "/state" {
+                    let settings = load_settings();
+                    let body = serde_json::to_string(&settings)
+                        .unwrap_or_else(|_| "{}".to_string());
+                    respond(&mut stream, "200 OK", &body);
+                    return;
+                }
+                // Debug lokal: geometri jendela + kotak kucing, dan pemicu
+                // clamp yang sama dengan akhir drag. Dipakai untuk menguji
+                // penempatan kucing di tepi layar tanpa pointer sintetis.
+                if method == "GET" && path == "/geometry" {
+                    if let Some(window) = app.get_webview_window("main") {
+                        let pos = window.outer_position().ok();
+                        let size = window.outer_size().ok();
+                        let dpr = window.scale_factor().unwrap_or(1.0);
+                        let scale = load_settings().scale;
+                        let cat_w = CAT_SIZE_PX * scale * dpr;
+                        let cat_h = CAT_SIZE_PX * scale * dpr;
+                        let (x, y) = pos.map(|p| (p.x, p.y)).unwrap_or((0, 0));
+                        let (w, h) = size.map(|s| (s.width, s.height)).unwrap_or((0, 0));
+                        let (off_x, off_y) = {
+                            let state = app.state::<PetOffset>();
+                            let guard = state.0.lock().unwrap();
+                            *guard
+                        };
+                        let cat_x = x
+                            + ((w as f64 - cat_w) / 2.0 + off_x * dpr).round() as i32;
+                        let cat_y = y
+                            + (h as f64 - (CAT_BOTTOM_PX + off_y) * dpr - cat_h)
+                                .round() as i32;
+                        let body = serde_json::json!({
+                            "x": x, "y": y, "width": w, "height": h,
+                            "scaleFactor": dpr, "scale": scale,
+                            "offsetX": off_x, "offsetY": off_y,
+                            "cat": {
+                                "x": cat_x, "y": cat_y,
+                                "width": cat_w.round() as i32,
+                                "height": cat_h.round() as i32
+                            }
+                        });
+                        respond(&mut stream, "200 OK", &body.to_string());
+                    } else {
+                        respond(&mut stream, "500 Internal Server Error", "{\"error\":\"main window not ready\"}");
+                    }
+                    return;
+                }
+                // Debug lokal: taruh pusat kucing di koordinat layar (logical px).
+                // Jalur ini memakai matematika yang sama dengan drag.
+                if method == "GET" && path.starts_with("/place?") {
+                    let query = path.split_once('?').map(|(_, q)| q).unwrap_or("");
+                    let mut x = None;
+                    let mut y = None;
+                    for pair in query.split('&') {
+                        if let Some((k, v)) = pair.split_once('=') {
+                            if k == "x" { x = v.parse::<f64>().ok(); }
+                            if k == "y" { y = v.parse::<f64>().ok(); }
+                        }
+                    }
+                    if let (Some(x), Some(y)) = (x, y) {
+                        match drag_pet_to(app.clone(), x, y) {
+                            Ok(value) => respond(&mut stream, "200 OK", &value.to_string()),
+                            Err(err) => respond(
+                                &mut stream,
+                                "500 Internal Server Error",
+                                &format!("{{\"error\":\"{}\"}}", err.replace('"', "'")),
+                            ),
+                        }
+                    } else {
+                        respond(&mut stream, "400 Bad Request", "{\"error\":\"x and y required\"}");
+                    }
+                    return;
+                }
+                if method == "GET" && path == "/clamp" {
+                    match clamp_pet_window(app.clone()) {
+                        Ok(()) => respond(&mut stream, "200 OK", "{\"ok\":true}"),
+                        Err(err) => respond(
+                            &mut stream,
+                            "500 Internal Server Error",
+                            &format!("{{\"error\":\"{}\"}}", err.replace('"', "'")),
+                        ),
+                    }
+                    return;
+                }
+                // Debug lokal: pindahkan jendela ke koordinat fisik tertentu.
+                // Dipakai bersama /clamp untuk menguji tepi layar.
+                if method == "GET" && path.starts_with("/move?") {
+                    let query = path.split_once('?').map(|(_, q)| q).unwrap_or("");
+                    let mut x = None;
+                    let mut y = None;
+                    for pair in query.split('&') {
+                        if let Some((k, v)) = pair.split_once('=') {
+                            if k == "x" { x = v.parse::<i32>().ok(); }
+                            if k == "y" { y = v.parse::<i32>().ok(); }
+                        }
+                    }
+                    if let (Some(x), Some(y)) = (x, y) {
+                        if let Some(window) = app.get_webview_window("main") {
+                            let _ = window.set_position(tauri::Position::Physical(
+                                tauri::PhysicalPosition::new(x, y),
+                            ));
+                            respond(&mut stream, "200 OK", "{\"ok\":true}");
+                        } else {
+                            respond(&mut stream, "500 Internal Server Error", "{\"error\":\"main window not ready\"}");
+                        }
+                    } else {
+                        respond(&mut stream, "400 Bad Request", "{\"error\":\"x and y required\"}");
+                    }
+                    return;
+                }
+                if method != "POST" || path != "/notify" {
+                    respond(&mut stream, "404 Not Found", "{\"error\":\"not found\"}");
+                    return;
+                }
+
+                let value: serde_json::Value = serde_json::from_slice(&body)
+                    .unwrap_or(serde_json::Value::Null);
+                let text = |key: &str| -> String {
+                    value
+                        .get(key)
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string()
+                };
+                let summary = text("title");
+                let message = text("body");
+                if summary.is_empty() && message.is_empty() {
+                    respond(&mut stream, "400 Bad Request", "{\"error\":\"empty\"}");
+                    return;
+                }
+
+                let _ = app.emit(
+                    "desktop-notification",
+                    serde_json::json!({
+                        "app": text("app"),
+                        "summary": summary,
+                        "body": message,
+                        "urgency": 1,
+                        "category": text("type"),
+                        "desktopEntry": "",
+                    }),
+                );
+                respond(&mut stream, "200 OK", "{\"ok\":true}");
+            });
+        }
+    });
+}
+
 fn emit_water_reminder(app: &tauri::AppHandle) {
     let _ = app.emit("water-reminder-now", ());
 }
@@ -394,33 +1274,39 @@ fn emit_water_reminder(app: &tauri::AppHandle) {
 fn build_settings_submenu(
     app: &tauri::AppHandle,
 ) -> tauri::Result<tauri::menu::Submenu<tauri::Wry>> {
+    let panel_item = MenuItem::with_id(app, "settings_panel", "Panel pengaturan...", true, None::<&str>)?;
     let pin_checked = *app.state::<AlwaysOnTop>().0.lock().unwrap();
-    let pin_item = CheckMenuItem::with_id(app, "pin", "窗口置顶", true, pin_checked, None::<&str>)?;
-    let center_item = MenuItem::with_id(app, "center", "回到屏幕中央", true, None::<&str>)?;
+    let pin_item = CheckMenuItem::with_id(app, "pin", "Selalu di atas", true, pin_checked, None::<&str>)?;
+    let center_item = MenuItem::with_id(app, "center", "Kembali ke tengah layar", true, None::<&str>)?;
     let startup_checked = *app.state::<StartupEnabled>().0.lock().unwrap();
     let startup_item =
-        CheckMenuItem::with_id(app, "todo_startup", "开机自启", true, startup_checked, None::<&str>)?;
-    tauri::menu::Submenu::with_items(app, "设置", true, &[&pin_item, &center_item, &startup_item])
+        CheckMenuItem::with_id(app, "todo_startup", "Jalankan saat login", true, startup_checked, None::<&str>)?;
+    tauri::menu::Submenu::with_items(
+        app,
+        "Pengaturan",
+        true,
+        &[&panel_item, &pin_item, &center_item, &startup_item],
+    )
 }
 
 fn build_context_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     // 喝水提醒、休息拉伸、番茄钟：集成到一个「功能」子菜单。
-    let reminder = MenuItem::with_id(app, "water_reminder", "喝水提醒", true, None::<&str>)?;
-    let pomodoro = MenuItem::with_id(app, "pomodoro", "番茄钟", true, None::<&str>)?;
-    let stretch = MenuItem::with_id(app, "todo_stretch", "休息拉伸", true, None::<&str>)?;
+    let reminder = MenuItem::with_id(app, "water_reminder", "Pengingat minum", true, None::<&str>)?;
+    let pomodoro = MenuItem::with_id(app, "pomodoro", "Pomodoro", true, None::<&str>)?;
+    let stretch = MenuItem::with_id(app, "todo_stretch", "Istirahat & peregangan", true, None::<&str>)?;
     let actions = tauri::menu::Submenu::with_items(
         app,
-        "功能",
+        "Fitur",
         true,
         &[&reminder, &pomodoro, &stretch],
     )?;
 
     // 「音乐」按钮：打开独立 YouTube 音乐播放器窗口
-    let music = MenuItem::with_id(app, "music", "音乐", true, None::<&str>)?;
+    let music = MenuItem::with_id(app, "music", "Musik", true, None::<&str>)?;
 
     let settings = build_settings_submenu(app)?;
-    let choose_cat = MenuItem::with_id(app, "choose_cat", "更换小猫", true, None::<&str>)?;
-    let tell_name = MenuItem::with_id(app, "todo_name", "告诉我名字", true, None::<&str>)?;
+    let choose_cat = MenuItem::with_id(app, "choose_cat", "Ganti kucing", true, None::<&str>)?;
+    let tell_name = MenuItem::with_id(app, "todo_name", "Beri nama", true, None::<&str>)?;
 
     Menu::with_items(
         app,
@@ -443,15 +1329,18 @@ fn build_tray_menu(
     let title = MenuItem::with_id(
         app,
         "title",
-        format!("Comnyang 像素猫 v{}", APP_VERSION),
+        format!("Comnyang kucing piksel v{}", APP_VERSION),
         false,
         None::<&str>,
     )?;
-    let show = MenuItem::with_id(app, "show", "显示宠物", true, None::<&str>)?;
+    let show = MenuItem::with_id(app, "show", "Tampilkan kucing", true, None::<&str>)?;
     let pin_checked = *app.state::<AlwaysOnTop>().0.lock().unwrap();
-    let pin_item = CheckMenuItem::with_id(app, "pin", "窗口置顶", true, pin_checked, None::<&str>)?;
-    let center_item = MenuItem::with_id(app, "center", "回到屏幕中央", true, None::<&str>)?;
-    let quit = MenuItem::with_id(app, "quit", "退出像素猫", true, None::<&str>)?;
+    let pin_item = CheckMenuItem::with_id(app, "pin", "Selalu di atas", true, pin_checked, None::<&str>)?;
+    let center_item = MenuItem::with_id(app, "center", "Kembali ke tengah layar", true, None::<&str>)?;
+    let music = MenuItem::with_id(app, "music", "Musik", true, None::<&str>)?;
+    let settings_panel =
+        MenuItem::with_id(app, "settings_panel", "Panel pengaturan...", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "Keluar dari Comnyang", true, None::<&str>)?;
 
     let menu = Menu::with_items(
         app,
@@ -463,6 +1352,8 @@ fn build_tray_menu(
             &pin_item,
             &center_item,
             &PredefinedMenuItem::separator(app)?,
+            &music,
+            &settings_panel,
             &quit,
         ],
     )?;
@@ -489,6 +1380,7 @@ fn menu_event_handler(app: &tauri::AppHandle, event: MenuEvent) {
         "center" => {
             if let Some(ref w) = window {
                 center_window(w);
+                sync_hitbox_from_window(app, w);
             }
         }
         "hide" => {
@@ -536,6 +1428,9 @@ fn menu_event_handler(app: &tauri::AppHandle, event: MenuEvent) {
         "music" => {
             let _ = show_player(app.clone());
         }
+        "settings_panel" => {
+            let _ = show_settings(app.clone());
+        }
         "water_reminder" => emit_water_reminder(app),
         "choose_cat" => {
             let _ = app.emit("open-cat-dialog", ());
@@ -557,7 +1452,11 @@ fn menu_event_handler(app: &tauri::AppHandle, event: MenuEvent) {
                 Ok(()) => {
                     let _ = app.emit(
                         "show-toast",
-                        if enabled { "已开启开机自启" } else { "已关闭开机自启" },
+                        if enabled {
+                            "Comnyang akan berjalan otomatis saat login"
+                        } else {
+                            "Comnyang tidak lagi berjalan otomatis saat login"
+                        },
                     );
                 }
                 Err(e) => {
@@ -694,6 +1593,7 @@ fn resolve_ytdlp_path() -> std::path::PathBuf {
 /// sidecar 二进制；开发/调试模式（debug）一律用系统安装的 yt-dlp。查找顺序见
 /// `resolve_ytdlp_path`——GUI 启动时 PATH 受限，需显式探测常见安装路径。
 fn ytdlp_cmd() -> Command {
+    #[allow(unused_mut)]
     let mut cmd = Command::new(resolve_ytdlp_path());
 
     #[cfg(windows)]
@@ -772,15 +1672,15 @@ async fn search_youtube(query: String) -> Result<Vec<SearchItem>, String> {
             "utf-8",
         ])
         .output()
-        .map_err(|e| format!("yt-dlp 执行失败: {}", e))?;
+        .map_err(|e| format!("Gagal menjalankan yt-dlp: {}", e))?;
 
     if !output.status.success() {
         let err = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("yt-dlp 搜索错误: {}", err));
+        return Err(format!("Kesalahan pencarian yt-dlp: {}", err));
     }
 
     let stdout = String::from_utf8(output.stdout)
-        .map_err(|e| format!("yt-dlp 输出不是有效的 UTF-8: {}", e))?;
+        .map_err(|e| format!("Keluaran yt-dlp bukan UTF-8 yang valid: {}", e))?;
     let lines: Vec<&str> = stdout.lines().collect();
     let mut items = Vec::new();
     let mut i = 0;
@@ -825,19 +1725,19 @@ async fn get_video_title(url: String) -> Result<String, String> {
             &full_url,
         ])
         .output()
-        .map_err(|e| format!("yt-dlp 执行失败: {}", e))?;
+        .map_err(|e| format!("Gagal menjalankan yt-dlp: {}", e))?;
 
     if !output.status.success() {
         let err = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("yt-dlp 错误: {}", err));
+        return Err(format!("Kesalahan yt-dlp: {}", err));
     }
 
     let stdout = String::from_utf8(output.stdout)
-        .map_err(|e| format!("yt-dlp 输出不是有效的 UTF-8: {}", e))?;
+        .map_err(|e| format!("Keluaran yt-dlp bukan UTF-8 yang valid: {}", e))?;
     let title = stdout
         .lines()
         .next()
-        .ok_or("未获取到标题")?
+        .ok_or("Judul tidak ditemukan")?
         .trim()
         .to_string();
 
@@ -882,19 +1782,19 @@ async fn get_audio_stream(url: String) -> Result<AudioStream, String> {
             &full_url,
         ])
         .output()
-        .map_err(|e| format!("yt-dlp 执行失败: {}", e))?;
+        .map_err(|e| format!("Gagal menjalankan yt-dlp: {}", e))?;
 
     if !output.status.success() {
         let err = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("yt-dlp 错误: {}", err));
+        return Err(format!("Kesalahan yt-dlp: {}", err));
     }
 
     let stdout = String::from_utf8(output.stdout)
-        .map_err(|e| format!("yt-dlp 输出不是有效的 UTF-8: {}", e))?;
+        .map_err(|e| format!("Keluaran yt-dlp bukan UTF-8 yang valid: {}", e))?;
     let mut lines = stdout.lines();
     // yt-dlp --print 顺序：title | url | uploader | duration
-    let title = lines.next().ok_or("未获取到标题")?.trim().to_string();
-    let audio_url = lines.next().ok_or("未获取到音频URL")?.trim().to_string();
+    let title = lines.next().ok_or("Judul tidak ditemukan")?.trim().to_string();
+    let audio_url = lines.next().ok_or("URL audio tidak ditemukan")?.trim().to_string();
     let author = lines.next().unwrap_or("").trim().to_string();
     let duration_str = lines.next().unwrap_or("0").trim();
     // duration 可能是纯秒数（如 "240"）或 "4:00" / "1:02:33" 格式
@@ -971,11 +1871,12 @@ fn set_pet_hitbox(
     state: tauri::State<'_, CatHitbox>,
 ) {
     let mut guard = state.0.lock().unwrap();
-    *guard = if width > 0.0 && height > 0.0 {
+    let next = if width > 0.0 && height > 0.0 {
         Some((x, y, width, height))
     } else {
         None
     };
+    *guard = next;
 }
 
 /// 前端通知是否正在拖拽窗口（pointerdown=true / pointerup|pointercancel=false）。
@@ -984,14 +1885,341 @@ fn set_window_dragging(dragging: bool, state: tauri::State<'_, WindowDragging>) 
     *state.0.lock().unwrap() = dragging;
 }
 
+/// Ganti area input jendela kucing: "cat" = hanya badan kucing (klik tembus
+/// di sekitarnya), "full" = seluruh jendela (dialog/pomodoro butuh tombol).
+#[tauri::command]
+fn set_pet_input_mode(app: tauri::AppHandle, mode: String, state: tauri::State<'_, PetInputMode>) {
+    let mode = if mode == "full" { "full" } else { "cat" }.to_string();
+    *state.0.lock().unwrap() = mode.clone();
+    if let Some(window) = app.get_webview_window("main") {
+        let scale = load_settings().scale;
+        let win = window.clone();
+        let _ = window.run_on_main_thread(move || {
+            apply_pet_input_shape(&win, &mode, scale);
+        });
+    }
+}
+
+#[tauri::command]
+fn get_settings() -> AppSettings {
+    let mut settings = load_settings();
+    settings.autostart = startup_enabled();
+    settings
+}
+
+#[tauri::command]
+fn save_settings(app: tauri::AppHandle, mut settings: AppSettings) -> Result<AppSettings, String> {
+    settings.normalize();
+    save_settings_file(&settings)?;
+
+    // Autostart: tulis/hapus ~/.config/autostart/comnyang.desktop.
+    set_startup(settings.autostart)?;
+    *app.state::<StartupEnabled>().0.lock().unwrap() = settings.autostart;
+
+    // Selalu di atas + sinkronkan centang tray.
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.set_always_on_top(settings.always_on_top);
+        let scale = settings.scale;
+        let win = window.clone();
+        let _ = window.run_on_main_thread(move || {
+            apply_pet_input_shape(&win, "cat", scale);
+        });
+    }
+    *app.state::<AlwaysOnTop>().0.lock().unwrap() = settings.always_on_top;
+    sync_pin_checks(&app, settings.always_on_top);
+
+    let _ = app.emit("settings-changed", &settings);
+    Ok(settings)
+}
+
+/// Ubah tinggi jendela kucing untuk memuat bubble notifikasi panjang.
+/// Kucing dijangkar ke tepi bawah, jadi jendela tumbuh ke atas dan posisi
+/// layar kucing tidak bergeser (kecuali mentok tepi atas work area).
+#[tauri::command]
+fn resize_pet_window(app: tauri::AppHandle, height: f64) -> Result<(), String> {
+    let Some(window) = app.get_webview_window("main") else {
+        return Err("main window not ready".into());
+    };
+    let target = height.clamp(WINDOW_HEIGHT, MAX_PET_WINDOW_HEIGHT);
+    let mode = app.state::<PetInputMode>().0.lock().unwrap().clone();
+    let scale_setting = load_settings().scale;
+    let win = window.clone();
+    let _ = window.run_on_main_thread(move || {
+        let window = win;
+        let scale = window.scale_factor().unwrap_or(1.0);
+        let old_pos = window.outer_position().ok();
+        let old_size = window.outer_size().ok();
+        let old_h = old_size
+            .map(|s| s.height as f64 / scale)
+            .unwrap_or(WINDOW_HEIGHT);
+
+        // Jangan pernah lebih tinggi dari work area (panel KDE dihitung).
+        let mut target = target;
+        let area = work_area_for(&window);
+        if let Some((_, _, _, ah)) = area {
+            target = target.min(ah as f64 / scale);
+        }
+        if (target - old_h).abs() < 0.5 {
+            apply_pet_input_shape(&window, &mode, scale_setting);
+            return;
+        }
+
+        let _ = window.set_size(Size::Logical(LogicalSize::new(WINDOW_WIDTH, target)));
+        if let (Some(pos), Some((_ax, ay, _aw, ah))) = (old_pos, area) {
+            let delta = target - old_h;
+            // X tidak boleh di-clamp ke work area: jendela lebih lebar dari
+            // kucing, jadi saat kucing menempel di sisi kiri/kanan layar,
+            // posisi jendela memang negatif/melewati tepi. Meng-clamp X di
+            // sini akan menggeser kucing setiap bubble muncul/hilang.
+            let x = pos.x;
+            let h = (target * scale).round() as i32;
+            let max_y = ay + ah - h;
+            // Kalau jendela sudah mentok atas, jangkar tepi atas: bubble
+            // tumbuh ke bawah dan kucing kembali ke tepi atas saat bubble
+            // mengecil. Di posisi lain, jangkar tepi bawah agar kucing tidak
+            // bergeser di layar.
+            let at_top = pos.y <= ay + 1;
+            let y = if at_top {
+                ay
+            } else {
+                (pos.y - (delta * scale).round() as i32)
+                    .max(ay)
+                    .min(max_y.max(ay))
+            };
+            let _ = window.set_position(tauri::Position::Physical(tauri::PhysicalPosition::new(
+                x, y,
+            )));
+        }
+        apply_pet_input_shape(&window, &mode, scale_setting);
+    });
+    Ok(())
+}
+
+/// Hitung posisi jendela + offset kucing agar pusat kucing (logical screen
+/// px) berada sedekat mungkin dengan target, tanpa membuat jendela keluar
+/// work area. KWin menahan jendela di dalam layar, jadi sisa gerakan diserap
+/// oleh offset di dalam jendela.
+fn compute_pet_placement(
+    window: &WebviewWindow,
+    cat_cx: f64,
+    cat_cy: f64,
+    scale: f64,
+) -> Option<(i32, i32, f64, f64)> {
+    let (ax, ay, aw, ah) = work_area_for(window)?;
+    let dpr = window.scale_factor().unwrap_or(1.0);
+    let size = window.outer_size().ok()?;
+    let win_w = size.width as f64;
+    let win_h = size.height as f64;
+    let cat_w = CAT_SIZE_PX * scale * dpr;
+    let cat_h = CAT_SIZE_PX * scale * dpr;
+    let cat_cx_px = cat_cx * dpr;
+    let cat_cy_px = cat_cy * dpr;
+
+    let max_win_x = (ax as f64 + aw as f64 - win_w).max(ax as f64);
+    let max_win_y = (ay as f64 + ah as f64 - win_h).max(ay as f64);
+    let win_x = (cat_cx_px - win_w / 2.0).clamp(ax as f64, max_win_x);
+    let base_cy = win_h - CAT_BOTTOM_PX * dpr - cat_h / 2.0;
+    let win_y = (cat_cy_px - base_cy).clamp(ay as f64, max_win_y);
+
+    let max_off_x = ((win_w - cat_w) / 2.0).max(0.0);
+    let off_x = (cat_cx_px - (win_x + win_w / 2.0)).clamp(-max_off_x, max_off_x) / dpr;
+    // Kucing boleh naik sampai menyentuh tepi atas jendela. Saat itu bubble
+    // otomatis dipindah ke bawah kucing oleh frontend.
+    let max_up = ((win_h - CAT_BOTTOM_PX * dpr - cat_h) / dpr).max(0.0);
+    let off_y = ((win_y + base_cy - cat_cy_px) / dpr).clamp(-CAT_BOTTOM_PX, max_up);
+
+    Some((win_x.round() as i32, win_y.round() as i32, off_x, off_y))
+}
+
+/// Terapkan offset kucing + beri tahu frontend lewat event `pet-offset`.
+fn commit_pet_offset(app: &tauri::AppHandle, window: &WebviewWindow, off_x: f64, off_y: f64, scale: f64) {
+    *app.state::<PetOffset>().0.lock().unwrap() = (off_x, off_y);
+    let _ = app.emit(
+        "pet-offset",
+        serde_json::json!({ "x": off_x, "y": off_y }),
+    );
+    let mode = app.state::<PetInputMode>().0.lock().unwrap().clone();
+    let win = window.clone();
+    let _ = window.run_on_main_thread(move || {
+        apply_pet_input_shape(&win, &mode, scale);
+    });
+}
+
+/// Geser kucing ke pusat layar (logical px). Dipakai drag dan endpoint debug.
+#[tauri::command]
+fn drag_pet_to(
+    app: tauri::AppHandle,
+    cat_cx: f64,
+    cat_cy: f64,
+) -> Result<serde_json::Value, String> {
+    let Some(window) = app.get_webview_window("main") else {
+        return Err("main window not ready".into());
+    };
+    let scale = load_settings().scale;
+    let Some((x, y, off_x, off_y)) = compute_pet_placement(&window, cat_cx, cat_cy, scale)
+    else {
+        return Err("work area unavailable".into());
+    };
+    let _ = window.set_position(tauri::Position::Physical(tauri::PhysicalPosition::new(x, y)));
+    commit_pet_offset(&app, &window, off_x, off_y, scale);
+    Ok(serde_json::json!({ "x": off_x, "y": off_y }))
+}
+
+/// Offset kucing saat ini (CSS px). Frontend memakainya saat startup agar
+/// posisi hasil drag tidak hilang kalau event pet-offset terlewat.
+#[tauri::command]
+fn get_pet_offset(app: tauri::AppHandle) -> serde_json::Value {
+    let (x, y) = {
+        let state = app.state::<PetOffset>();
+        let guard = state.0.lock().unwrap();
+        *guard
+    };
+    serde_json::json!({ "x": x, "y": y })
+}
+
+/// Simpan offset kucing (dipakai saat skala berubah / koreksi manual).
+#[tauri::command]
+fn set_pet_offset(
+    app: tauri::AppHandle,
+    x: f64,
+    y: f64,
+) -> Result<serde_json::Value, String> {
+    let Some(window) = app.get_webview_window("main") else {
+        return Err("main window not ready".into());
+    };
+    let scale = load_settings().scale;
+    let dpr = window.scale_factor().unwrap_or(1.0);
+    let logical_w = window
+        .inner_size()
+        .map(|s| s.width as f64 / dpr)
+        .unwrap_or(WINDOW_WIDTH);
+    let max_x = ((logical_w - CAT_SIZE_PX * scale) / 2.0).max(0.0);
+    let logical_h = window
+        .inner_size()
+        .map(|s| s.height as f64 / dpr)
+        .unwrap_or(WINDOW_HEIGHT);
+    let max_up = (logical_h - CAT_BOTTOM_PX - CAT_SIZE_PX * scale).max(0.0);
+    let off_x = x.clamp(-max_x, max_x);
+    let off_y = y.clamp(-CAT_BOTTOM_PX, max_up);
+    commit_pet_offset(&app, &window, off_x, off_y, scale);
+    Ok(serde_json::json!({ "x": off_x, "y": off_y }))
+}
+
+#[tauri::command]
+fn show_settings(app: tauri::AppHandle) -> Result<(), String> {
+    if let Some(window) = app.get_webview_window("settings") {
+        let _ = window.unminimize();
+        // Panel selalu 540×660 agar dashboard dan footer muat. KWin kadang
+        // memulihkan ukuran lama (560px) dari sesi sebelumnya.
+        let _ = window.set_size(Size::Logical(LogicalSize::new(SETTINGS_WIDTH, SETTINGS_HEIGHT)));
+        // Panel frameless ini selalu di atas; kucing sementara diturunkan agar
+        // tidak menutupi panel saat keduanya sama-sama always-on-top.
+        let _ = window.set_always_on_top(true);
+        if let Some(main) = app.get_webview_window("main") {
+            let _ = main.set_always_on_top(false);
+        }
+        let _ = window.show();
+        // Posisikan *setelah* window dipetakan: KWin mengabaikan set_position
+        // untuk window yang masih hidden, sehingga panel bisa muncul di pojok.
+        // Pakai ukuran target karena set_size() belum tentu selesai.
+        center_window_sized(&window, SETTINGS_WIDTH, SETTINGS_HEIGHT);
+        let _ = window.set_focus();
+        return Ok(());
+    }
+    Err("settings window not ready".into())
+}
+
+#[tauri::command]
+fn hide_settings(app: tauri::AppHandle) -> Result<(), String> {
+    if let Some(window) = app.get_webview_window("settings") {
+        let _ = window.hide();
+        // Pulihkan status always-on-top kucing sesuai pengaturan pengguna.
+        if let Some(main) = app.get_webview_window("main") {
+            let _ = main.set_always_on_top(load_settings().always_on_top);
+        }
+        return Ok(());
+    }
+    Err("settings window not ready".into())
+}
+
+#[tauri::command]
+fn reset_pet_position(app: tauri::AppHandle) -> Result<(), String> {
+    if let Some(window) = app.get_webview_window("main") {
+        let mode = app.state::<PetInputMode>().0.lock().unwrap().clone();
+        let scale = load_settings().scale;
+        *app.state::<PetOffset>().0.lock().unwrap() = (0.0, 0.0);
+        let _ = app.emit("pet-offset", serde_json::json!({ "x": 0.0, "y": 0.0 }));
+        let _ = window.set_size(Size::Logical(LogicalSize::new(WINDOW_WIDTH, WINDOW_HEIGHT)));
+        center_window_sized(&window, WINDOW_WIDTH, WINDOW_HEIGHT);
+        let win = window.clone();
+        let _ = window.run_on_main_thread(move || {
+            apply_pet_input_shape(&win, &mode, scale);
+        });
+        return Ok(());
+    }
+    Err("main window not ready".into())
+}
+
+/// Setelah drag, paksa jendela tetap di dalam work area monitor. Tanpa ini
+/// jendela bisa tertinggal sebagian di luar layar dan sulit diambil lagi.
+#[tauri::command]
+fn clamp_pet_window(app: tauri::AppHandle) -> Result<(), String> {
+    let Some(window) = app.get_webview_window("main") else {
+        return Err("main window not ready".into());
+    };
+    let win = window.clone();
+    let _ = window.run_on_main_thread(move || {
+        let window = win;
+        let Ok(pos) = window.outer_position() else { return; };
+        let Ok(size) = window.outer_size() else { return; };
+        let Some((ax, ay, aw, ah)) = work_area_for(&window) else { return; };
+
+        // Jendela lebih lebar/tinggi dari kucing (area transparan), jadi clamp
+        // berdasarkan kotak kucing — bukan kotak jendela. Dengan begitu kucing
+        // bisa menempel ke pojok/sisi layar; jendela transparannya boleh
+        // keluar layar tanpa membuat kucing hilang.
+        let dpr = window.scale_factor().unwrap_or(1.0);
+        let scale = load_settings().scale;
+        let cat_w = CAT_SIZE_PX * scale * dpr;
+        let cat_h = CAT_SIZE_PX * scale * dpr;
+        let cat_x = (size.width as f64 - cat_w) / 2.0;
+        let cat_y = size.height as f64 - CAT_BOTTOM_PX * dpr - cat_h;
+        let min_x = ax - cat_x.round() as i32;
+        let max_x = ax + aw - (cat_x + cat_w).round() as i32;
+        let min_y = ay - cat_y.round() as i32;
+        let max_y = ay + ah - (cat_y + cat_h).round() as i32;
+        let x = pos.x.clamp(min_x, max_x.max(min_x));
+        let y = pos.y.clamp(min_y, max_y.max(min_y));
+        if x != pos.x || y != pos.y {
+            let _ = window.set_position(tauri::Position::Physical(
+                tauri::PhysicalPosition::new(x, y),
+            ));
+        }
+        let mode = window
+            .app_handle()
+            .state::<PetInputMode>()
+            .0
+            .lock()
+            .unwrap()
+            .clone();
+        apply_pet_input_shape(&window, &mode, load_settings().scale);
+    });
+    Ok(())
+}
+
+#[tauri::command]
+fn quit_app(app: tauri::AppHandle) {
+    app.exit(0);
+}
+
 #[tauri::command]
 fn keep_on_top(state: tauri::State<'_, AppWindow>) {
-    #[cfg(target_os = "macos")]
     if let Some(ref window) = *state.0.lock().unwrap() {
+        #[cfg(target_os = "macos")]
         make_panel_float_on_top(window);
+        #[cfg(not(target_os = "macos"))]
+        let _ = window.set_always_on_top(true);
     }
-    #[cfg(not(target_os = "macos"))]
-    let _ = state;
 }
 
 /// JS 调用：让 panel 成为 key window，使 WebView 能接收鼠标点击。
@@ -1092,11 +2320,17 @@ pub fn run() {
         .manage(CatHitbox(Mutex::new(None)))
         .manage(WindowDragging(Mutex::new(false)))
         .manage(CursorPassThrough(Mutex::new(false)))
+        .manage(PetInputMode(Mutex::new("cat".to_string())))
+        .manage(PetOffset(Mutex::new((0.0, 0.0))))
         .manage(AlwaysOnTop(Mutex::new(true)))
         .manage(TrayPinItem(Mutex::new(None)))
-        // 开机自启默认开启：调用 startup_enabled()（保留函数引用避免 dead_code）
-        // 再用 || true 强制默认 true，并在 setup 里自动写入 LaunchAgent。
-        .manage(StartupEnabled(Mutex::new(startup_enabled() || true)))
+        // 开机自启：Linux 读取 ~/.config/autostart/comnyang.desktop 的真实状态；
+        // macOS 保持默认开启（首次运行写入 LaunchAgent）。
+        .manage(StartupEnabled(Mutex::new(if cfg!(target_os = "macos") {
+            true
+        } else {
+            startup_enabled()
+        })))
         .invoke_handler(tauri::generate_handler![
             keep_on_top,
             show_context_menu,
@@ -1106,6 +2340,18 @@ pub fn run() {
             hide_water_log,
             set_pet_hitbox,
             set_window_dragging,
+            set_pet_input_mode,
+            drag_pet_to,
+            set_pet_offset,
+            get_pet_offset,
+            get_settings,
+            save_settings,
+            resize_pet_window,
+            show_settings,
+            hide_settings,
+            reset_pet_position,
+            clamp_pet_window,
+            quit_app,
             search_youtube,
             get_audio_stream,
             get_video_title,
@@ -1153,6 +2399,22 @@ pub fn run() {
                 }
             }
 
+            // Panel pengaturan: tombol close hanya menyembunyikan, bukan
+            // mematikan aplikasi. Aplikasi keluar lewat menu "Keluar".
+            if let Some(settings_window) = app.get_webview_window("settings") {
+                let win = settings_window.clone();
+                settings_window.on_window_event(move |event| {
+                    if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                        api.prevent_close();
+                        let _ = win.hide();
+                        // Tutup via judul/Alt+F4 juga harus memulihkan kucing.
+                        if let Some(main) = win.app_handle().get_webview_window("main") {
+                            let _ = main.set_always_on_top(load_settings().always_on_top);
+                        }
+                    }
+                });
+            }
+
             if let Some(window) = app.get_webview_window("main") {
                 app.state::<AppWindow>()
                     .0
@@ -1174,7 +2436,7 @@ pub fn run() {
 
                 // 初始窗口 = 固定 260×305，启动后永不 resize/移动。
                 let _ = window.set_size(Size::Logical(LogicalSize::new(WINDOW_WIDTH, WINDOW_HEIGHT)));
-                center_window(&window);
+                center_window_sized(&window, WINDOW_WIDTH, WINDOW_HEIGHT);
                 let _ = window.show();
                 let _ = window.set_focus();
             }
@@ -1188,7 +2450,7 @@ pub fn run() {
             TrayIconBuilder::with_id("main-tray")
                 .icon(app.default_window_icon().cloned().expect("no window icon"))
                 .icon_as_template(true)
-                .tooltip(format!("Comnyang 像素猫 v{}", APP_VERSION))
+                .tooltip(format!("Comnyang kucing piksel v{}", APP_VERSION))
 
                 .menu(&tray_menu)
                 .show_menu_on_left_click(false)
@@ -1215,7 +2477,13 @@ pub fn run() {
                 match Tap::new() {
                     Ok(tap) => {
                         for event in tap.iter() {
-                            if let EventKind::KeyDown(_) = event.kind {
+                            // KeyRepeat ikut dihitung supaya menahan tombol
+                            // (backspace/panah) juga memanaskan kucing,
+                            // bukan hanya ketikan naik-turun.
+                            if matches!(
+                                event.kind,
+                                EventKind::KeyDown(_) | EventKind::KeyRepeat(_)
+                            ) {
                                 let _ = handle.emit("typing", ());
                             }
                         }
@@ -1230,11 +2498,18 @@ pub fn run() {
                         // and the permission can be granted manually for this stable app id.
                         let _ = handle.emit(
                             "show-toast",
-                            "需要在系统设置里允许辅助功能/输入监控，授权后请重启像素猫",
+                            "Izinkan aksesibilitas/pemantauan input di pengaturan sistem, lalu jalankan ulang Comnyang",
                         );
                     }
                 }
             });
+
+            // Notifikasi desktop + endpoint OpenCode (khusus Linux).
+            #[cfg(target_os = "linux")]
+            {
+                start_notification_monitor(app.handle().clone());
+                start_notify_endpoint(app.handle().clone());
+            }
 
             Ok(())
         })

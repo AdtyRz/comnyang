@@ -1,8 +1,8 @@
 [package]
 name = "comnyang"
 version = "0.1.0"
-description = "Comnyang - 像素猫桌面宠物"
-authors = ["jun"]
+description = "Comnyang - kucing piksel desktop dengan notifikasi, lirik, dan pengingat"
+authors = ["jun", "AdtyRz"]
 edition = "2021"
 
 [lib]
@@ -25,6 +25,13 @@ objc2 = { version = "0.6.4", features = ["objc2-proc-macros"] }
 objc2-foundation = "0.3.2"
 objc2-app-kit = "0.3.2"
 tauri-nspanel = { git = "https://github.com/ahkohd/tauri-nspanel", branch = "v2.1" }
+
+# ===== Linux 专属依赖 =====
+# X11/XWayland cursor polling. The pet window must run under XWayland
+# (GDK_BACKEND=x11) because Wayland clients cannot position their own windows.
+[target.'cfg(target_os = "linux")'.dependencies]
+x11-dl = "2.21"
+gtk = "0.18"
 
 # ===== Windows 专属依赖 =====
 [target.'cfg(windows)'.dependencies]

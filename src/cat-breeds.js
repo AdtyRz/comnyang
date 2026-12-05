@@ -1,7 +1,7 @@
 // 自动生成：cat-pixel-matrix/*-idle.js → 品种像素数据（勿手改）
 window.CAT_BREEDS = {
   'black-cat': {
-    name: '黑猫',
+    name: 'Kucing Hitam',
     rows: [
       '0000000111000000001110000000000000',
       '0000001121000000011211000000000000',
@@ -43,7 +43,7 @@ window.CAT_BREEDS = {
     palette: ["#FFFFFF", "#1C1C1C"],
   },
   'calico-cat': {
-    name: '三花猫',
+    name: 'Kucing Belang Tiga',
     rows: [
       '0000000111000000001110000000000000',
       '0000001121000000011311000000000000',
@@ -85,7 +85,7 @@ window.CAT_BREEDS = {
     palette: ["#FFFFFF", "#000000", "#E8953D", "#DFECE1", "#1C1C1C", "#FDBFBF", "#BD7170", "#B85F1C"],
   },
   'cheese-cat': {
-    name: '奶牛猫',
+    name: 'Kucing Tuxedo',
     rows: [
       '0000000111000000001110000000000000',
       '0000001121000000011211000000000000',
@@ -127,7 +127,7 @@ window.CAT_BREEDS = {
     palette: ["#FFFFFF", "#B66E1C", "#D0853D", "#E69740", "#F0A656", "#D08540", "#1C1C1C", "#E69640", "#CE8535"],
   },
   'mackerel-tabby': {
-    name: '虎斑猫',
+    name: 'Kucing Tabby',
     rows: [
       '0000000111000000001110000000000000',
       '0000001121000000011211000000000000',
@@ -169,7 +169,7 @@ window.CAT_BREEDS = {
     palette: ["#FFFFFF", "#403D3B", "#382A1C", "#886942", "#8C785F", "#787268", "#493D2E", "#1C1C1C", "#B38F65"],
   },
   'rusian-blue': {
-    name: '俄罗斯蓝猫',
+    name: 'Kucing Biru Rusia',
     rows: [
       '0000000111000000001110000000000000',
       '0000001121000000011211000000000000',
@@ -211,7 +211,7 @@ window.CAT_BREEDS = {
     palette: ["#FFFFFF", "#4D4D4D", "#A0983B", "#2E009E"],
   },
   'siamese-cat': {
-    name: '暹罗猫',
+    name: 'Kucing Siam',
     rows: [
       '0000000111000000001110000000000000',
       '0000001121000000011211000000000000',
@@ -253,7 +253,7 @@ window.CAT_BREEDS = {
     palette: ["#FFFFFF", "#45352A", "#A89F9A", "#F2F2F2", "#A79F9A", "#8E7C71", "#CFCFCF", "#726055", "#000000"],
   },
   'white-cat': {
-    name: '白猫',
+    name: 'Kucing Putih',
     rows: [
       '0000000111000000001110000000000000',
       '0000001111000000011111000000000000',

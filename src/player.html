@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="id">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>像素播放器</title>
+    <title>Pemutar Musik</title>
     <style>
         @font-face {
             font-family: "ArkPixel12";
@@ -43,11 +43,22 @@
             left: 50%;
             transform: translateX(-50%);
             cursor: default;
+            /* Isi panel bisa lebih tinggi dari jendela (judul panjang + hasil
+               pencarian). Gulir di dalam panel supaya tidak terpotong. */
+            max-height: calc(100vh - 20px);
+            overflow-y: auto;
+            overflow-x: hidden;
+            scrollbar-width: thin;
+            scrollbar-color: #333 transparent;
         }
+        .player::-webkit-scrollbar { width: 8px; }
+        .player::-webkit-scrollbar-thumb { background: #333; border-radius: 4px; }
+        .player::-webkit-scrollbar-track { background: transparent; }
 
         /* 窗口控制按钮：- 最小化（后台播放）/ ✕ 完全退出 */
+        /* position: fixed supaya tetap terlihat walau panel digulir. */
         #minimizeBtn, #closeBtn {
-            position: absolute;
+            position: fixed;
             top: 8px;
             z-index: 60;
             width: 28px;
@@ -528,16 +539,16 @@
 <body>
     <div class="player">
         <div class="scanlines"></div>
-        <button id="minimizeBtn" title="最小化到后台（音乐继续播放）" aria-label="最小化">-</button>
-        <button id="closeBtn" title="完全退出播放器" aria-label="关闭">✕</button>
+        <button id="minimizeBtn" title="Perkecil ke latar (musik tetap diputar)" aria-label="Perkecil">-</button>
+        <button id="closeBtn" title="Keluar sepenuhnya dari pemutar" aria-label="Tutup">✕</button>
 
-        <div class="title-bar" data-tauri-drag-region> COMNYANG MUSIC </div>
+        <div class="title-bar" data-tauri-drag-region> MUSIK COMNYANG </div>
 
         <div class="cover-art">
             <div class="pixel-grid" id="pixelCanvas"></div>
         </div>
-        <div class="song-title" id="songTitle">未加载</div>
-        <div class="artist" id="artistName">输入关键词搜索音乐</div>
+        <div class="song-title" id="songTitle">Belum diputar</div>
+        <div class="artist" id="artistName">Cari musik dengan kata kunci</div>
 
         <div class="progress-area">
             <span class="time" id="currentTime">0:00</span>
@@ -561,10 +572,10 @@
 
         <div class="input-area">
             <div class="input-row">
-                <input type="text" id="searchInput" placeholder="搜索音乐...">
-                <button id="searchBtn">搜索</button>
+                <input type="text" id="searchInput" placeholder="Cari musik...">
+                <button id="searchBtn">Cari</button>
             </div>
-            <div class="status" id="statusMsg">就绪</div>
+            <div class="status" id="statusMsg">Siap</div>
             <ul class="search-results" id="searchResults"></ul>
         </div>
     </div>
@@ -572,9 +583,9 @@
     <!-- 播放列表弹窗 -->
     <div class="modal-overlay" id="modalOverlay">
         <div class="modal-box">
-            <div class="modal-title">🎵 播放列表</div>
+            <div class="modal-title">🎵 Daftar Putar</div>
             <ul class="modal-list" id="playlistContainer"></ul>
-            <button class="modal-close" id="modalCloseBtn">✕ 关闭</button>
+            <button class="modal-close" id="modalCloseBtn">✕ Tutup</button>
         </div>
     </div>
 
@@ -646,9 +657,11 @@
         // Rust 通知完全退出：停止音频并重置 UI
         window.__TAURI__.event.listen('player-exit', function() {
             stopAudio();
-            songTitle.textContent = '未加载';
-            artistName.textContent = '输入关键词搜索音乐';
-            statusMsg.textContent = '播放器已关闭';
+            currentTrack = { title: '', artist: '' };
+            songTitle.textContent = 'Belum diputar';
+            artistName.textContent = 'Cari musik dengan kata kunci';
+            statusMsg.textContent = 'Pemutar ditutup';
+            emitMusicState(true);
         }).catch(() => {});
 
         // ======= 播放列表（localStorage 持久化） =======
@@ -672,7 +685,7 @@
                     }
                 }
             } catch (e) {
-                console.warn('读取播放列表失败:', e);
+                console.warn('Gagal membaca daftar putar:', e);
             }
             return JSON.parse(JSON.stringify(DEFAULT_PLAYLIST));
         }
@@ -681,7 +694,7 @@
             try {
                 localStorage.setItem(STORAGE_KEY, JSON.stringify(playlist));
             } catch (e) {
-                console.warn('保存播放列表失败:', e);
+                console.warn('Gagal menyimpan daftar putar:', e);
             }
         }
 
@@ -696,7 +709,7 @@
             playlistContainer.innerHTML = '';
             if (playlist.length === 0) {
                 const li = document.createElement('li');
-                li.textContent = '列表为空，搜索后点击 + 添加';
+                li.textContent = 'Daftar kosong, cari lalu klik + untuk menambah';
                 li.style.cursor = 'default';
                 li.style.color = '#666';
                 playlistContainer.appendChild(li);
@@ -706,7 +719,7 @@
                 const li = document.createElement('li');
                 const nameSpan = document.createElement('span');
                 nameSpan.className = 'modal-song-name';
-                nameSpan.textContent = song.title || '加载中...';
+                nameSpan.textContent = song.title || 'Memuat...';
                 li.appendChild(nameSpan);
 
                 if (index === currentIndex) {
@@ -747,14 +760,14 @@
         function addToPlaylist(url, title) {
             const exists = playlist.some(s => s.url === url);
             if (exists) {
-                statusMsg.textContent = '已在列表中';
+                statusMsg.textContent = 'Sudah ada di daftar';
                 return;
             }
             playlist.push({ url, title });
             updateSongCount();
             updatePlaylistModal();
             savePlaylist();
-            statusMsg.textContent = '已添加到列表';
+            statusMsg.textContent = 'Ditambahkan ke daftar';
         }
 
         // ======= 弹窗控制 =======
@@ -854,6 +867,25 @@
         // 当前曲目真实时长（秒），来自后端 yt-dlp。WebKit 的 audio.duration 对某些
         // 流读取不准（如 4 分钟被读成 8 分钟），因此用后端提供的真实时长做显示/进度。
         let trackDuration = 0;
+        // 当前曲目信息：用于向主窗口发送 music-state（lirik/notifikasi）。
+        let currentTrack = { title: '', artist: '' };
+        let lastMusicEmit = 0;
+
+        function emitMusicState(force) {
+            const now = Date.now();
+            if (!force && now - lastMusicEmit < 450) return;
+            lastMusicEmit = now;
+            const T = window.__TAURI__;
+            if (!T || !T.event || !T.event.emit) return;
+            const dur = trackDuration > 0 ? trackDuration : (isFinite(audio.duration) ? audio.duration : 0);
+            T.event.emit('music-state', {
+                playing: isPlaying,
+                title: currentTrack.title,
+                artist: currentTrack.artist,
+                position: audio.currentTime || 0,
+                duration: dur || 0,
+            }).catch(() => {});
+        }
 
         // 秒 → "m:ss"（支持超过 1 小时）
         function formatTime(secs) {
@@ -889,7 +921,10 @@
             }
         }
 
-        audio.addEventListener('timeupdate', updateProgress);
+        audio.addEventListener('timeupdate', function () {
+            updateProgress();
+            emitMusicState(false);
+        });
         audio.addEventListener('loadedmetadata', function () {
             // 优先用后端真实时长（trackDuration）；回退到 audio.duration。
             const dur = trackDuration > 0 ? trackDuration : audio.duration;
@@ -904,30 +939,33 @@
             } else {
                 playBtn.textContent = '▶';
                 isPlaying = false;
-                statusMsg.textContent = '播放结束';
+                statusMsg.textContent = 'Pemutaran selesai';
                 stopWave();
+                emitMusicState(true);
             }
         });
         audio.addEventListener('play', function () {
             isPlaying = true;
             playBtn.textContent = '⏸';
             startWave();
+            emitMusicState(true);
         });
         audio.addEventListener('pause', function () {
             if (audio.src) {
                 isPlaying = false;
                 playBtn.textContent = '▶';
                 stopWave();
+                emitMusicState(true);
             }
         });
 
         function playPause() {
             if (!audio.src || audio.src === '') {
-                statusMsg.textContent = '请先搜索并播放';
+                statusMsg.textContent = 'Cari dan putar lagu dulu';
                 return;
             }
             if (audio.paused) {
-                audio.play().catch(e => statusMsg.textContent = '播放失败: ' + e.message);
+                audio.play().catch(e => statusMsg.textContent = 'Gagal memutar: ' + e.message);
             } else {
                 audio.pause();
             }
@@ -941,6 +979,7 @@
             progressFill.style.width = '0%';
             currentTimeEl.textContent = '0:00';
             stopWave();
+            emitMusicState(true);
         }
 
         // ======= 播放列表控制 =======
@@ -948,7 +987,7 @@
             if (index < 0 || index >= playlist.length) return;
             const song = playlist[index];
             currentIndex = index;
-            showStatus('获取音频流...', false);
+            showStatus('Mengambil aliran audio...', false);
             try {
                 const result = await invoke('get_audio_stream', { url: song.url });
                 audio.src = result.url;
@@ -957,17 +996,19 @@
                 savePlaylist();
                 // 记录后端真实时长（WebKit 的 audio.duration 不可靠）
                 trackDuration = result.duration || 0;
+                currentTrack = { title: result.title || '', artist: result.author || '' };
                 songTitle.textContent = result.title.toUpperCase();
                 artistName.textContent = result.author || '';
                 progressFill.style.width = '0%';
                 currentTimeEl.textContent = '0:00';
                 totalTimeEl.textContent = trackDuration > 0 ? formatTime(trackDuration) : '0:00';
-                showStatus('加载成功，自动播放', false);
+                showStatus('Berhasil dimuat, memutar otomatis', false);
                 audio.play().catch(() => {});
                 updatePlaylistModal();
+                emitMusicState(true);
             } catch (error) {
                 console.error(error);
-                showStatus('加载失败: ' + error, true);
+                showStatus('Gagal memuat: ' + error, true);
             }
         }
 
@@ -1036,18 +1077,18 @@
         async function doSearch() {
             const query = searchInput.value.trim();
             if (!query) {
-                statusMsg.textContent = '请输入关键词';
+                statusMsg.textContent = 'Masukkan kata kunci';
                 return;
             }
-            statusMsg.textContent = '搜索中...';
+            statusMsg.textContent = 'Mencari...';
             searchResults.innerHTML = '';
             try {
                 const results = await invoke('search_youtube', { query });
                 if (results.length === 0) {
-                    statusMsg.textContent = '未找到结果';
+                    statusMsg.textContent = 'Tidak ada hasil';
                     return;
                 }
-                statusMsg.textContent = `找到 ${results.length} 个结果，点击播放，+ 加入列表`;
+                statusMsg.textContent = `${results.length} hasil ditemukan. Klik untuk memutar, + untuk menambah`;
                 searchResults.innerHTML = '';
                 results.forEach(item => {
                     const li = document.createElement('li');
@@ -1061,7 +1102,7 @@
                     const addBtn = document.createElement('button');
                     addBtn.className = 'add-btn';
                     addBtn.textContent = '+';
-                    addBtn.title = '加入播放列表';
+                    addBtn.title = 'Tambah ke daftar putar';
                     addBtn.addEventListener('click', function (e) {
                         e.stopPropagation();
                         const url = `https://youtube.com/watch?v=${item.video_id}`;
@@ -1076,7 +1117,7 @@
                     searchResults.appendChild(li);
                 });
             } catch (error) {
-                statusMsg.textContent = '搜索失败: ' + error;
+                statusMsg.textContent = 'Pencarian gagal: ' + error;
                 console.error(error);
             }
         }
@@ -1091,23 +1132,25 @@
             if (foundIndex !== -1) {
                 currentIndex = foundIndex;
             }
-            showStatus('获取音频流...', false);
+            showStatus('Mengambil aliran audio...', false);
             try {
                 const result = await invoke('get_audio_stream', { url });
                 audio.src = result.url;
                 audio.load();
                 trackDuration = result.duration || 0;
+                currentTrack = { title: result.title || '', artist: result.author || '' };
                 songTitle.textContent = result.title.toUpperCase();
                 artistName.textContent = result.author || '';
                 progressFill.style.width = '0%';
                 currentTimeEl.textContent = '0:00';
                 totalTimeEl.textContent = trackDuration > 0 ? formatTime(trackDuration) : '0:00';
-                showStatus('加载成功，自动播放', false);
+                showStatus('Berhasil dimuat, memutar otomatis', false);
                 audio.play().catch(() => {});
                 searchResults.innerHTML = '';
+                emitMusicState(true);
             } catch (error) {
                 console.error(error);
-                showStatus('加载失败: ' + error, true);
+                showStatus('Gagal memuat: ' + error, true);
             }
         }
 
@@ -1128,7 +1171,7 @@
                         song.title = title;
                         savePlaylist();
                     } catch (e) {
-                        console.warn('获取标题失败:', song.url, e);
+                        console.warn('Gagal mengambil judul:', song.url, e);
                     }
                 }
             }
@@ -1136,7 +1179,7 @@
         }
         fetchMissingTitles();
 
-        statusMsg.textContent = '搜索在线音乐';
+        statusMsg.textContent = 'Cari musik online';
     </script>
 </body>
 </html>

@@ -1,0 +1,1541 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Pengaturan Comnyang</title>
+  <style>
+    @font-face {
+      font-family: "ArkPixel12";
+      src: url("./assets/ark-pixel-12px-proportional-latin.ttf") format("truetype");
+      font-display: swap;
+    }
+    @font-face {
+      font-family: "ArkPixel12CN";
+      src: url("./assets/ark-pixel-12px-proportional-zh_cn.ttf") format("truetype");
+      font-display: swap;
+    }
+
+    :root {
+      --bg: #151518;
+      --panel: #1d1d22;
+      --panel-2: #232329;
+      --line: #303038;
+      --line-soft: #28282f;
+      --text: #ece9e4;
+      --muted: #9b98a2;
+      --dim: #6f6c76;
+      --accent: #f2a45c;
+      --accent-ink: #2a1708;
+      --water: #7cc7ff;
+      --danger: #ff6b6b;
+      --ok: #7ddc9a;
+      --radius: 14px;
+    }
+
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--bg);
+      color: var(--text);
+      font-family: "ArkPixel12CN", "ArkPixel12", "Segoe UI", system-ui, sans-serif;
+      font-size: 13px;
+      -webkit-font-smoothing: none;
+      user-select: none;
+    }
+
+    button, input, select { font: inherit; }
+
+    .app {
+      display: flex;
+      flex-direction: column;
+      height: 100%;
+      min-height: 0;
+    }
+
+    /* ---------- Title bar kustom (window frameless) ---------- */
+    .window-bar {
+      height: 30px;
+      flex: 0 0 30px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 8px 0 14px;
+      background: var(--panel-2);
+      border-bottom: 1px solid var(--line-soft);
+      cursor: grab;
+      user-select: none;
+    }
+    .window-bar:active { cursor: grabbing; }
+    .window-title {
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 2px;
+      color: var(--dim);
+      pointer-events: none;
+    }
+    .window-close {
+      width: 28px;
+      height: 22px;
+      border: 1px solid transparent;
+      border-radius: 6px;
+      background: transparent;
+      color: var(--muted);
+      cursor: pointer;
+      font-size: 13px;
+      line-height: 1;
+      padding: 0;
+    }
+    .window-close:hover {
+      background: #3a2328;
+      border-color: #5a2e35;
+      color: var(--danger);
+    }
+    .window-close:active { transform: translateY(1px); }
+
+    /* ---------- Header ---------- */
+    header {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      padding: 18px 22px 14px;
+      border-bottom: 1px solid var(--line-soft);
+      background: var(--panel);
+      flex: 0 0 auto;
+    }
+
+    .preview-box {
+      width: 78px;
+      height: 78px;
+      flex: 0 0 78px;
+      border: 1px solid var(--line);
+      border-radius: 18px;
+      background:
+        radial-gradient(circle at 50% 78%, rgba(242, 164, 92, 0.18), transparent 62%),
+        var(--panel-2);
+      display: flex;
+      align-items: flex-end;
+      justify-content: center;
+      overflow: hidden;
+      position: relative;
+    }
+    .preview-box img {
+      width: 68px;
+      height: 68px;
+      object-fit: contain;
+      image-rendering: pixelated;
+      transform-origin: 50% 100%;
+      transition: transform 0.16s ease;
+      margin-bottom: 2px;
+    }
+    .preview-box .shadow {
+      position: absolute;
+      bottom: 7px;
+      left: 50%;
+      width: 38px;
+      height: 5px;
+      border-radius: 50%;
+      background: rgba(0, 0, 0, 0.35);
+      transform: translateX(-50%);
+    }
+
+    .title-wrap { flex: 1; min-width: 0; }
+    h1 {
+      font-size: 18px;
+      font-weight: 700;
+      letter-spacing: 0.3px;
+      line-height: 1.2;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .subtitle {
+      margin-top: 4px;
+      font-size: 11px;
+      color: var(--muted);
+      line-height: 1.5;
+    }
+    .version {
+      align-self: flex-start;
+      margin-top: 2px;
+      font-size: 10px;
+      color: var(--dim);
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      padding: 3px 8px;
+      white-space: nowrap;
+    }
+
+    /* ---------- Tabs ---------- */
+    nav.tabs {
+      display: flex;
+      gap: 4px;
+      padding: 10px 18px;
+      background: var(--panel);
+      border-bottom: 1px solid var(--line-soft);
+      flex: 0 0 auto;
+    }
+    nav.tabs button {
+      appearance: none;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--muted);
+      padding: 7px 14px;
+      border-radius: 9px;
+      cursor: pointer;
+      font-size: 12px;
+      transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+    }
+    nav.tabs button:hover { color: var(--text); background: var(--panel-2); }
+    nav.tabs button.active {
+      color: var(--accent-ink);
+      background: var(--accent);
+      border-color: #ffc285;
+      font-weight: 700;
+    }
+
+    /* ---------- Content ---------- */
+    main {
+      flex: 1 1 auto;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 16px 18px 22px;
+      scrollbar-width: thin;
+      scrollbar-color: var(--line) transparent;
+    }
+    main::-webkit-scrollbar { width: 8px; }
+    main::-webkit-scrollbar-thumb { background: var(--line); border-radius: 8px; }
+    main::-webkit-scrollbar-track { background: transparent; }
+
+    section[hidden] { display: none; }
+
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--line-soft);
+      border-radius: var(--radius);
+      padding: 4px 16px;
+      margin-bottom: 14px;
+    }
+    .card-title {
+      font-size: 11px;
+      color: var(--accent);
+      font-weight: 700;
+      letter-spacing: 0.6px;
+      padding: 13px 0 4px;
+    }
+    .card-note {
+      font-size: 10px;
+      color: var(--dim);
+      line-height: 1.55;
+      padding: 0 0 10px;
+    }
+
+    .row {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      padding: 12px 0;
+      border-top: 1px solid var(--line-soft);
+    }
+    .card-title + .row, .card-title + .card-note + .row { border-top: none; }
+    .row:first-child { border-top: none; }
+    .row-text { flex: 1; min-width: 0; }
+    .row-label {
+      font-size: 13px;
+      font-weight: 700;
+      line-height: 1.35;
+    }
+    .row-help {
+      margin-top: 3px;
+      font-size: 10px;
+      color: var(--muted);
+      line-height: 1.5;
+    }
+    .row-control {
+      flex: 0 0 auto;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    /* ---------- Slider ---------- */
+    .slider-wrap {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 210px;
+    }
+    input[type="range"] {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 150px;
+      height: 22px;
+      background: transparent;
+      cursor: pointer;
+    }
+    input[type="range"]::-webkit-slider-runnable-track {
+      height: 5px;
+      border-radius: 4px;
+      background: var(--line);
+      border: 1px solid #3a3a44;
+    }
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      width: 16px;
+      height: 16px;
+      margin-top: -6px;
+      border-radius: 4px;
+      background: var(--accent);
+      border: 1px solid #ffd0a0;
+      box-shadow: 0 1px 0 rgba(0, 0, 0, 0.5);
+    }
+    .value-badge {
+      min-width: 54px;
+      text-align: right;
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--text);
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* ---------- Inputs ---------- */
+    input[type="number"], input[type="text"], select {
+      width: 74px;
+      height: 32px;
+      padding: 0 8px;
+      color: var(--text);
+      background: var(--panel-2);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      outline: none;
+      text-align: center;
+      font-variant-numeric: tabular-nums;
+    }
+    input[type="text"] {
+      width: 168px;
+      padding: 0 10px;
+      text-align: left;
+      font-variant-numeric: normal;
+    }
+    input[type="text"]::placeholder { color: var(--dim); }
+    input[type="number"]:focus, input[type="text"]:focus, select:focus {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 2px rgba(242, 164, 92, 0.15);
+    }
+    select.select-breed { width: 180px; }
+    select.select-sound { width: 172px; }
+    select {
+      width: 86px;
+      text-align: left;
+      cursor: pointer;
+      appearance: none;
+      background-image:
+        linear-gradient(45deg, transparent 50%, var(--muted) 50%),
+        linear-gradient(135deg, var(--muted) 50%, transparent 50%);
+      background-position:
+        calc(100% - 15px) 14px,
+        calc(100% - 10px) 14px;
+      background-size: 5px 5px, 5px 5px;
+      background-repeat: no-repeat;
+    }
+    .unit {
+      font-size: 11px;
+      color: var(--muted);
+      min-width: 26px;
+    }
+    input[type="number"]::-webkit-inner-spin-button { opacity: 0.4; }
+
+    /* ---------- Toggle ---------- */
+    .toggle {
+      position: relative;
+      width: 44px;
+      height: 25px;
+      flex: 0 0 44px;
+      border-radius: 999px;
+      border: 1px solid var(--line);
+      background: var(--panel-2);
+      cursor: pointer;
+      transition: background 0.14s ease, border-color 0.14s ease;
+    }
+    .toggle::after {
+      content: "";
+      position: absolute;
+      top: 3px;
+      left: 3px;
+      width: 17px;
+      height: 17px;
+      border-radius: 50%;
+      background: #8b8892;
+      transition: transform 0.14s ease, background 0.14s ease;
+    }
+    .toggle[aria-checked="true"] {
+      background: var(--accent);
+      border-color: #ffc285;
+    }
+    .toggle[aria-checked="true"]::after {
+      transform: translateX(19px);
+      background: var(--accent-ink);
+    }
+    .toggle:focus-visible { outline: 2px solid var(--water); outline-offset: 2px; }
+
+    /* ---------- Buttons ---------- */
+    .btn {
+      height: 34px;
+      padding: 0 14px;
+      border-radius: 9px;
+      border: 1px solid var(--line);
+      background: var(--panel-2);
+      color: var(--text);
+      cursor: pointer;
+      font-size: 12px;
+      transition: background 0.12s ease, border-color 0.12s ease, transform 0.08s ease;
+    }
+    .btn:hover { background: #2c2c34; border-color: #41414c; }
+    .btn:active { transform: translateY(1px); }
+    .btn.primary {
+      background: var(--accent);
+      border-color: #ffc285;
+      color: var(--accent-ink);
+      font-weight: 700;
+    }
+    .btn.primary:hover { background: #ffb871; }
+    .btn.ghost { background: transparent; }
+    .btn.danger { color: var(--danger); border-color: #4a2b2b; }
+    .btn.danger:hover { background: #2b1c1c; border-color: #6b3838; }
+    .btn-row { display: flex; gap: 8px; flex-wrap: wrap; }
+
+    /* ---------- Dashboard ---------- */
+    .dash-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      padding: 6px 0 14px;
+    }
+    .stat {
+      background: var(--panel-2);
+      border: 1px solid var(--line-soft);
+      border-radius: 12px;
+      padding: 12px 14px 11px;
+      min-width: 0;
+    }
+    .stat-value {
+      font-size: 25px;
+      font-weight: 700;
+      line-height: 1.1;
+      font-variant-numeric: tabular-nums;
+      letter-spacing: 0.2px;
+    }
+    .stat-label {
+      margin-top: 5px;
+      font-size: 10px;
+      color: var(--muted);
+      line-height: 1.4;
+    }
+    .stat.accent .stat-value { color: var(--accent); }
+    .stat.water .stat-value { color: var(--water); }
+    .stat.ok .stat-value { color: var(--ok); }
+
+    .water-line {
+      display: flex;
+      align-items: baseline;
+      gap: 8px;
+      padding-top: 6px;
+    }
+    .water-line strong {
+      font-size: 24px;
+      line-height: 1.1;
+      color: var(--water);
+      font-variant-numeric: tabular-nums;
+    }
+    .water-line span { font-size: 11px; color: var(--muted); }
+    .progress {
+      height: 9px;
+      margin: 10px 0 9px;
+      border-radius: 999px;
+      border: 1px solid var(--line);
+      background: var(--panel-2);
+      overflow: hidden;
+    }
+    .progress-fill {
+      width: 0%;
+      height: 100%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, #4b9fd8, #7cc7ff);
+      transition: width 0.3s ease;
+    }
+    .dash-note {
+      font-size: 10px;
+      color: var(--dim);
+      line-height: 1.55;
+      padding: 0 0 12px;
+    }
+    .dash-note strong { color: var(--muted); font-weight: 700; }
+
+    /* ---------- Footer ---------- */
+    footer {
+      flex: 0 0 auto;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 12px 18px;
+      border-top: 1px solid var(--line-soft);
+      background: var(--panel);
+    }
+    .status {
+      flex: 1;
+      font-size: 11px;
+      color: var(--muted);
+      min-height: 16px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .status .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--dim);
+      flex: 0 0 7px;
+    }
+    .status.saving .dot { background: var(--accent); }
+    .status.saved .dot { background: var(--ok); }
+    .status.error { color: var(--danger); }
+    .status.error .dot { background: var(--danger); }
+    .status .text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <div class="window-bar" data-tauri-drag-region>
+      <span class="window-title" data-tauri-drag-region>COMNYANG · PENGATURAN</span>
+      <button type="button" class="window-close" id="window-close" aria-label="Tutup panel">✕</button>
+    </div>
+    <header>
+      <div class="preview-box">
+        <div class="shadow"></div>
+        <img id="preview" alt="Pratinjau kucing" src="./cat-sprite-sheets/cheese-cat-press-left.png" />
+      </div>
+      <div class="title-wrap">
+        <h1 id="header-name">Comnyang</h1>
+        <div class="subtitle" id="header-subtitle">Kucing piksel • Kucing Hitam</div>
+      </div>
+      <span class="version">Versi 0.1</span>
+    </header>
+
+    <nav class="tabs" role="tablist" aria-label="Bagian pengaturan">
+      <button type="button" role="tab" id="tab-btn-dasbor" aria-controls="tab-dasbor" aria-selected="true" class="active" data-tab="dasbor">Dasbor</button>
+      <button type="button" role="tab" id="tab-btn-umum" aria-controls="tab-umum" aria-selected="false" data-tab="umum">Umum</button>
+      <button type="button" role="tab" id="tab-btn-notifikasi" aria-controls="tab-notifikasi" aria-selected="false" data-tab="notifikasi">Notifikasi</button>
+      <button type="button" role="tab" id="tab-btn-pengingat" aria-controls="tab-pengingat" aria-selected="false" data-tab="pengingat">Pengingat</button>
+    </nav>
+
+    <main>
+      <!-- ============ DASBOR ============ -->
+      <section id="tab-dasbor" role="tabpanel" aria-labelledby="tab-btn-dasbor">
+        <div class="card">
+          <div class="card-title">RINGKASAN HARI INI</div>
+          <div class="dash-grid">
+            <div class="stat accent">
+              <div class="stat-value" id="stat-keys">0</div>
+              <div class="stat-label">ketukan keyboard</div>
+            </div>
+            <div class="stat">
+              <div class="stat-value" id="stat-typing-min">0</div>
+              <div class="stat-label">menit aktif mengetik</div>
+            </div>
+            <div class="stat ok">
+              <div class="stat-value" id="stat-focus-min">0</div>
+              <div class="stat-label">menit fokus</div>
+            </div>
+            <div class="stat">
+              <div class="stat-value" id="stat-focus-sessions">0</div>
+              <div class="stat-label">sesi pomodoro selesai</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">MINUM AIR</div>
+          <div class="water-line">
+            <strong id="stat-water">0 ml</strong>
+            <span id="stat-water-goal">dari 2.000 ml</span>
+          </div>
+          <div class="progress" role="progressbar" aria-label="Progres minum air" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+            <div class="progress-fill" id="stat-water-bar"></div>
+          </div>
+          <div class="dash-note" id="stat-water-note">Belum ada catatan minum hari ini.</div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">PRODUKTIVITAS MENGETIK</div>
+          <div class="row">
+            <div class="row-text">
+              <div class="row-label">Rata-rata ketukan</div>
+              <div class="row-help">Dihitung dari ketukan dibagi menit aktif mengetik.</div>
+            </div>
+            <div class="row-control">
+              <span class="value-badge" id="stat-avg">0</span>
+              <span class="unit">/menit</span>
+            </div>
+          </div>
+          <div class="row">
+            <div class="row-text">
+              <div class="row-label">Jeda marah</div>
+              <div class="row-help" id="stat-anger-note">Kucing marah setelah mengetik cepat terus-menerus.</div>
+            </div>
+            <div class="row-control">
+              <span class="value-badge" id="stat-anger">1,5 dtk</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="dash-note" style="padding: 12px 0;">Dasbor diperbarui otomatis setiap 2 detik. Semua data disimpan lokal di perangkatmu dan direset saat berganti hari.</div>
+        </div>
+      </section>
+
+      <!-- ============ UMUM ============ -->
+      <section id="tab-umum" role="tabpanel" aria-labelledby="tab-btn-umum" hidden>
+        <div class="card">
+          <div class="card-title">IDENTITAS</div>
+          <div class="row">
+            <div class="row-text">
+              <div class="row-label">Nama kucing</div>
+              <div class="row-help">Nama ini tampil di header panel dan dipakai kucing saat menyapamu.</div>
+            </div>
+            <div class="row-control">
+              <input id="catName" type="text" maxlength="20" placeholder="Comnyang" autocomplete="off" aria-label="Nama kucing" />
+            </div>
+          </div>
+          <div class="row">
+            <div class="row-text">
+              <div class="row-label">Ras kucing</div>
+              <div class="row-help">Ganti bulu dan warna kucing. Pratinjau di header langsung ikut berubah.</div>
+            </div>
+            <div class="row-control">
+              <select id="catBreed" class="select-breed" aria-label="Ras kucing"></select>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">TAMPILAN</div>
+          <div class="row">
+            <div class="row-text">
+              <div class="row-label">Ukuran kucing</div>
+              <div class="row-help">Perbesar atau perkecil kucing di desktop. Area klik ikut menyesuaikan.</div>
+            </div>
+            <div class="row-control">
+              <div class="slider-wrap">
+                <input id="scale" type="range" min="0.5" max="1.5" step="0.05" value="1" aria-label="Ukuran kucing" />
+                <span class="value-badge" id="scale-value">100%</span>
+              </div>
+            </div>
+          </div>
+          <div class="row">
+            <div class="row-text">
+              <div class="row-label">Selalu di atas</div>
+              <div class="row-help">Kucing tetap terlihat di atas jendela lain.</div>
+            </div>
+            <div class="row-control">
+              <button type="button" class="toggle" id="alwaysOnTop" role="switch" aria-checked="true" aria-label="Selalu di atas"></button>
+            </div>
+          </div>
+          <div class="row">
+            <div class="row-text">
+              <div class="row-label">Suara</div>
+              <div class="row-help">Ketukan saat disentuh dan dengkuran saat tidur.</div>
+            </div>
+            <div class="row-control">
+              <button type="button" class="toggle" id="soundEnabled" role="switch" aria-checked="true" aria-label="Suara"></button>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">KARAKTER</div>
+          <div class="row">
+            <div class="row-text">
+              <div class="row-label">Jeda marah</div>
+              <div class="row-help">Berapa lama mengetik cepat sebelum kucing benar-benar marah. 0 detik berarti langsung.</div>
+            </div>
+            <div class="row-control">
+              <div class="slider-wrap">
+                <input id="angerDelaySec" type="range" min="0" max="5" step="0.5" value="1.5" aria-label="Jeda marah" />
+                <span class="value-badge" id="anger-delay-value">1,5 dtk</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">SISTEM</div>
+          <div class="row">
+            <div class="row-text">
+              <div class="row-label">Jalankan saat login</div>
+              <div class="row-help">Membuat entri autostart KDE/GNOME. Comnyang berjalan lewat XWayland agar bisa diposisikan.</div>
+            </div>
+            <div class="row-control">
+              <button type="button" class="toggle" id="autostart" role="switch" aria-checked="false" aria-label="Jalankan saat login"></button>
+            </div>
+          </div>
+          <div class="row">
+            <div class="row-text">
+              <div class="row-label">Posisi kucing</div>
+              <div class="row-help">Kembalikan kucing ke tengah layar jika tertinggal di luar tepi.</div>
+            </div>
+            <div class="row-control">
+              <button type="button" class="btn" id="reset-position">Reset posisi</button>
+            </div>
+          </div>
+          <div class="row">
+            <div class="row-text">
+              <div class="row-label">Keluar dari Comnyang</div>
+              <div class="row-help">Menutup kucing dan pemutar musik. Pengaturan tetap tersimpan.</div>
+            </div>
+            <div class="row-control">
+              <button type="button" class="btn danger" id="quit-app">Keluar</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============ NOTIFIKASI ============ -->
+      <section id="tab-notifikasi" role="tabpanel" aria-labelledby="tab-btn-notifikasi" hidden>
+        <div class="card">
+          <div class="card-title">BUBBLE KUCING</div>
+          <div class="card-note">Notifikasi desktop Plasma tetap muncul seperti biasa. Comnyang hanya menyalinnya ke bubble di atas kepala kucing.</div>
+          <div class="row">
+            <div class="row-text">
+              <div class="row-label">Notifikasi desktop</div>
+              <div class="row-help">Tampilkan aplikasi, jenis, dan isi notifikasi di bubble.</div>
+            </div>
+            <div class="row-control">
+              <button type="button" class="toggle" id="notificationsEnabled" role="switch" aria-checked="true" aria-label="Notifikasi desktop"></button>
+            </div>
+          </div>
+          <div class="row">
+            <div class="row-text">
+              <div class="row-label">Durasi notifikasi</div>
+              <div class="row-help">Berapa lama bubble biasa bertahan sebelum hilang.</div>
+            </div>
+            <div class="row-control">
+              <input id="notificationSec" type="number" min="3" max="60" step="1" value="8" aria-label="Durasi notifikasi" />
+              <span class="unit">detik</span>
+            </div>
+          </div>
+          <div class="row">
+            <div class="row-text">
+              <div class="row-label">Durasi notifikasi penting</div>
+              <div class="row-help">Notifikasi urgensi tinggi (panggilan, pesan penting) tampil lebih lama.</div>
+            </div>
+            <div class="row-control">
+              <input id="urgentSec" type="number" min="3" max="120" step="1" value="12" aria-label="Durasi notifikasi penting" />
+              <span class="unit">detik</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">SUARA NOTIFIKASI</div>
+          <div class="card-note">Setiap notifikasi memutar suara ini. Bawaannya meong; Anda bisa memakai suara bawaan lain atau file MP3/WAV/OGG sendiri.</div>
+          <div class="row">
+            <div class="row-text">
+              <div class="row-label">Suara</div>
+              <div class="row-help">Berlaku untuk notifikasi desktop, pengingat minum, istirahat, dan pomodoro.</div>
+            </div>
+            <div class="row-control">
+              <select id="notificationSound" class="select-sound" aria-label="Suara notifikasi">
+                <option value="meow">Meong (bawaan)</option>
+                <option value="meow-alert">Meong nyaring</option>
+                <option value="purring">Dengkuran</option>
+                <option value="slap">Ketukan</option>
+                <option value="none">Tanpa suara</option>
+                <option value="custom">Suara kustom</option>
+              </select>
+              <button type="button" class="btn" id="test-sound">Coba</button>
+            </div>
+          </div>
+          <div class="row" id="custom-sound-row" hidden>
+            <div class="row-text">
+              <div class="row-label">File suara kustom</div>
+              <div class="row-help" id="custom-sound-name">Belum ada file. Pilih MP3, WAV, atau OGG (maks. 2 MB).</div>
+            </div>
+            <div class="row-control">
+              <button type="button" class="btn" id="choose-sound">Pilih file</button>
+              <button type="button" class="btn danger" id="clear-sound">Hapus</button>
+              <input id="sound-file" type="file" accept=".mp3,.wav,.ogg,audio/mpeg,audio/wav,audio/ogg" hidden />
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">MUSIK &amp; KUTIPAN</div>
+          <div class="row">
+            <div class="row-text">
+              <div class="row-label">Lirik lagu</div>
+              <div class="row-help">Ambil lirik dari LRCLIB dan tampilkan baris yang sedang diputar.</div>
+            </div>
+            <div class="row-control">
+              <button type="button" class="toggle" id="lyricsEnabled" role="switch" aria-checked="true" aria-label="Lirik lagu"></button>
+            </div>
+          </div>
+          <div class="row">
+            <div class="row-text">
+              <div class="row-label">Kutipan singkat</div>
+              <div class="row-help">Kalimat penyemangat setiap 15 menit saat tidak ada notifikasi.</div>
+            </div>
+            <div class="row-control">
+              <button type="button" class="toggle" id="quotesEnabled" role="switch" aria-checked="true" aria-label="Kutipan singkat"></button>
+            </div>
+          </div>
+          <div class="row">
+            <div class="row-text">
+              <div class="row-label">Coba bubble</div>
+              <div class="row-help">Kirim notifikasi contoh untuk melihat hasil pengaturan durasi.</div>
+            </div>
+            <div class="row-control">
+              <button type="button" class="btn" id="test-bubble">Kirim contoh</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============ PENGINGAT ============ -->
+      <section id="tab-pengingat" role="tabpanel" aria-labelledby="tab-btn-pengingat" hidden>
+        <div class="card">
+          <div class="card-title">MINUM AIR</div>
+          <div class="card-note">Klik kucing saat bubble minum muncul untuk mencatat berapa mililiter yang kamu minum.</div>
+          <div class="row">
+            <div class="row-text">
+              <div class="row-label">Interval pengingat</div>
+              <div class="row-help">Jeda antar pengingat saat jam aktif.</div>
+            </div>
+            <div class="row-control">
+              <input id="waterIntervalMin" type="number" min="1" max="240" step="1" value="45" aria-label="Interval pengingat minum" />
+              <span class="unit">menit</span>
+            </div>
+          </div>
+          <div class="row">
+            <div class="row-text">
+              <div class="row-label">Sekali minum</div>
+              <div class="row-help">Jumlah air yang dicatat setiap kali kucing diklik.</div>
+            </div>
+            <div class="row-control">
+              <input id="waterAmountMl" type="number" min="50" max="2000" step="50" value="200" aria-label="Sekali minum" />
+              <span class="unit">ml</span>
+            </div>
+          </div>
+          <div class="row">
+            <div class="row-text">
+              <div class="row-label">Target harian</div>
+              <div class="row-help">Garis target pada grafik catatan minum.</div>
+            </div>
+            <div class="row-control">
+              <input id="waterGoalMl" type="number" min="250" max="10000" step="250" value="2000" aria-label="Target harian" />
+              <span class="unit">ml</span>
+            </div>
+          </div>
+          <div class="row">
+            <div class="row-text">
+              <div class="row-label">Jam aktif</div>
+              <div class="row-help">Pengingat hanya berbunyi di antara jam ini.</div>
+            </div>
+            <div class="row-control">
+              <select id="waterStartHour" aria-label="Jam mulai"></select>
+              <span class="unit">s/d</span>
+              <select id="waterEndHour" aria-label="Jam selesai"></select>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">ISTIRAHAT</div>
+          <div class="row">
+            <div class="row-text">
+              <div class="row-label">Interval peregangan</div>
+              <div class="row-help">Kucing mengingatkanmu berdiri dan meregangkan badan.</div>
+            </div>
+            <div class="row-control">
+              <input id="stretchIntervalMin" type="number" min="5" max="480" step="5" value="60" aria-label="Interval peregangan" />
+              <span class="unit">menit</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">CATATAN</div>
+          <div class="card-note">Semua pengaturan disimpan di ~/.config/comnyang/settings.json dan langsung diterapkan tanpa menjalankan ulang aplikasi.</div>
+        </div>
+      </section>
+    </main>
+
+    <footer>
+      <div class="status" id="status" role="status" aria-live="polite">
+        <span class="dot"></span><span class="text">Memuat pengaturan…</span>
+      </div>
+      <button type="button" class="btn" id="close-panel">Tutup</button>
+    </footer>
+  </div>
+
+  <script src="./cat-breeds.js"></script>
+  <script>
+    const invoke = window.__TAURI__ && window.__TAURI__.core
+      ? window.__TAURI__.core.invoke
+      : null;
+
+    const DEFAULTS = {
+      scale: 1,
+      notificationSec: 8,
+      urgentSec: 12,
+      waterIntervalMin: 45,
+      waterAmountMl: 200,
+      waterGoalMl: 2000,
+      waterStartHour: 8,
+      waterEndHour: 23,
+      stretchIntervalMin: 60,
+      alwaysOnTop: true,
+      soundEnabled: true,
+      lyricsEnabled: true,
+      notificationsEnabled: true,
+      quotesEnabled: true,
+      autostart: false,
+      angerDelaySec: 1.5,
+      catName: '',
+      catBreed: '',
+      notificationSound: 'meow',
+    };
+
+    const TOGGLES = ['alwaysOnTop', 'soundEnabled', 'lyricsEnabled', 'notificationsEnabled', 'quotesEnabled', 'autostart'];
+    const NUMBERS = ['notificationSec', 'urgentSec', 'waterIntervalMin', 'waterAmountMl', 'waterGoalMl', 'stretchIntervalMin'];
+    const HOURS = ['waterStartHour', 'waterEndHour'];
+    const BREEDS = window.CAT_BREEDS || {};
+    const BREED_FALLBACK = 'black-cat';
+    const PET_NAME_KEY = 'pixelcat.pet.name';
+    const STATS_KEY = 'pixelcat.stats';
+    const WATER_KEY = 'pixelcat.water';
+    const CUSTOM_SOUND_KEY = 'pixelcat.sound.custom';
+    const CUSTOM_SOUND_NAME_KEY = 'pixelcat.sound.customName';
+    const MAX_CUSTOM_SOUND_BYTES = 2 * 1024 * 1024;
+    const SOUND_CHOICES = ['meow', 'meow-alert', 'purring', 'slap', 'none', 'custom'];
+
+    let current = { ...DEFAULTS };
+    let saveTimer = null;
+    let saveSeq = 0;
+    let loaded = false;
+
+    const $ = (id) => document.getElementById(id);
+    const statusEl = $('status');
+    const statusText = statusEl.querySelector('.text');
+
+    function setStatus(kind, text) {
+      statusEl.className = 'status' + (kind ? ' ' + kind : '');
+      statusText.textContent = text;
+    }
+
+    const BREED_NAMES = {
+      'black-cat': 'Kucing Hitam',
+      'calico-cat': 'Kucing Belang Tiga',
+      'cheese-cat': 'Kucing Tuxedo',
+      'mackerel-tabby': 'Kucing Tabby',
+      'rusian-blue': 'Kucing Biru Rusia',
+      'siamese-cat': 'Kucing Siam',
+      'white-cat': 'Kucing Putih',
+    };
+
+    function breedName(id) {
+      return (BREEDS[id] && BREEDS[id].name) || BREED_NAMES[id] || 'Kucing';
+    }
+
+    function todayStr() {
+      const d = new Date();
+      return d.getFullYear() + '-' +
+        String(d.getMonth() + 1).padStart(2, '0') + '-' +
+        String(d.getDate()).padStart(2, '0');
+    }
+
+    function readJSON(key) {
+      try {
+        const raw = localStorage.getItem(key);
+        return raw ? JSON.parse(raw) : null;
+      } catch {
+        return null;
+      }
+    }
+
+    function formatNum(value) {
+      return Math.max(0, Math.round(Number(value) || 0)).toLocaleString('id-ID');
+    }
+
+    function formatDelay(value) {
+      const n = Number(value);
+      const safe = Number.isFinite(n) ? Math.max(0, Math.min(10, n)) : 1.5;
+      const label = Number.isInteger(safe)
+        ? String(safe)
+        : safe.toFixed(1).replace('.', ',');
+      return label + ' dtk';
+    }
+
+    function updateHeader() {
+      const nameEl = $('header-name');
+      const subEl = $('header-subtitle');
+      const img = $('preview');
+      const nameInput = $('catName');
+      const breedSelect = $('catBreed');
+      const name = nameInput ? nameInput.value.trim() : '';
+      const breedId = (breedSelect && breedSelect.value) || BREED_FALLBACK;
+
+      if (nameEl) nameEl.textContent = name || 'Comnyang';
+      if (subEl) subEl.textContent = 'Kucing piksel • ' + breedName(breedId);
+
+      if (img && img.dataset.breed !== breedId) {
+        img.dataset.breed = breedId;
+        img.src = './cat-sprite-sheets/' + breedId + '-press-left.png';
+      }
+    }
+
+    function updateDashboard() {
+      const today = todayStr();
+      const stats = readJSON(STATS_KEY) || {};
+      const sameDay = stats.date === today;
+      const keys = sameDay ? Math.max(0, Number(stats.keys) || 0) : 0;
+      const activeMin = sameDay ? Math.max(0, Number(stats.activeMinutes) || 0) : 0;
+      const focusMin = sameDay ? Math.max(0, Number(stats.focusMinutes) || 0) : 0;
+      const sessions = sameDay ? Math.max(0, Number(stats.focusSessions) || 0) : 0;
+
+      const water = readJSON(WATER_KEY) || {};
+      const drunk = water.date === today ? Math.max(0, Number(water.drunkML) || 0) : 0;
+      const goal = Math.max(250, Number(current.waterGoalMl) || 2000);
+      const pct = Math.max(0, Math.min(100, Math.round((drunk / goal) * 100)));
+
+      const set = (id, text) => {
+        const el = $(id);
+        if (el) el.textContent = text;
+      };
+
+      set('stat-keys', formatNum(keys));
+      set('stat-typing-min', formatNum(activeMin));
+      set('stat-focus-min', formatNum(focusMin));
+      set('stat-focus-sessions', formatNum(sessions));
+      set('stat-avg', formatNum(activeMin > 0 ? keys / activeMin : 0));
+      set('stat-water', formatNum(drunk) + ' ml');
+      set('stat-water-goal', 'dari ' + formatNum(goal) + ' ml');
+      set('stat-anger', formatDelay(current.angerDelaySec));
+
+      const bar = $('stat-water-bar');
+      if (bar) {
+        bar.style.width = pct + '%';
+        const track = bar.parentElement;
+        if (track) track.setAttribute('aria-valuenow', String(pct));
+      }
+
+      const note = $('stat-water-note');
+      if (note) {
+        if (drunk <= 0) {
+          note.textContent = 'Belum ada catatan minum hari ini.';
+        } else if (drunk >= goal) {
+          note.textContent = 'Target harian tercapai. Kerja bagus! 🐱';
+        } else {
+          note.textContent = 'Kurang ' + formatNum(goal - drunk) + ' ml lagi untuk mencapai target.';
+        }
+      }
+
+      const angerNote = $('stat-anger-note');
+      if (angerNote) {
+        const sec = Number(current.angerDelaySec) || 0;
+        angerNote.textContent = sec <= 0
+          ? 'Kucing langsung marah saat mengetik cepat.'
+          : 'Kucing marah setelah ' + formatDelay(sec) + ' mengetik cepat terus-menerus.';
+      }
+    }
+
+    let dashTimer = null;
+
+    function startDashboard() {
+      updateDashboard();
+      clearInterval(dashTimer);
+      dashTimer = setInterval(updateDashboard, 2000);
+    }
+
+    function applyPreview(scale) {
+      const img = $('preview');
+      // 68px base; 1.5x = 102px still fits the 78px box because the cat
+      // sprite has transparent margins. Use 0.85 factor for headroom.
+      img.style.transform = 'scale(' + (scale * 0.85).toFixed(3) + ')';
+    }
+
+    function fillForm(s) {
+      current = { ...DEFAULTS, ...s };
+
+      // Migrasi dari versi lama: nama dan ras dulu hanya disimpan di
+      // localStorage. Jika settings.json belum punya nilainya, pakai yang lama
+      // supaya nama/ras pilihan pengguna tidak hilang setelah pembaruan.
+      if (!current.catName) {
+        try { current.catName = localStorage.getItem(PET_NAME_KEY) || ''; } catch { /* abaikan */ }
+      }
+      const breedIds = Object.keys(BREEDS);
+      if (!current.catBreed || (breedIds.length && !BREEDS[current.catBreed])) {
+        let savedBreed = '';
+        try { savedBreed = localStorage.getItem('pixelcat.breed') || ''; } catch { /* abaikan */ }
+        current.catBreed = (savedBreed && (!breedIds.length || BREEDS[savedBreed]))
+          ? savedBreed
+          : (breedIds[0] || BREED_FALLBACK);
+      }
+
+      $('scale').value = String(current.scale);
+      $('scale-value').textContent = Math.round(current.scale * 100) + '%';
+      applyPreview(current.scale);
+
+      $('catName').value = current.catName || '';
+      $('catBreed').value = current.catBreed;
+      const soundEl = $('notificationSound');
+      if (soundEl) {
+        const choice = SOUND_CHOICES.includes(current.notificationSound)
+          ? current.notificationSound
+          : 'meow';
+        soundEl.value = choice;
+        current.notificationSound = choice;
+      }
+      updateCustomSoundRow();
+      $('angerDelaySec').value = String(current.angerDelaySec);
+      $('anger-delay-value').textContent = formatDelay(current.angerDelaySec);
+
+      for (const key of TOGGLES) {
+        const el = $(key);
+        if (el) el.setAttribute('aria-checked', current[key] ? 'true' : 'false');
+      }
+      for (const key of NUMBERS) {
+        const el = $(key);
+        if (el) el.value = String(current[key]);
+      }
+      for (const key of HOURS) {
+        const el = $(key);
+        if (el) el.value = String(current[key]);
+      }
+
+      updateHeader();
+      updateDashboard();
+    }
+
+    function readForm() {
+      const out = { ...current };
+      out.scale = Number($('scale').value) || DEFAULTS.scale;
+      out.catName = String($('catName').value || '').trim().slice(0, 20);
+      out.catBreed = $('catBreed').value || current.catBreed || BREED_FALLBACK;
+      out.notificationSound = $('notificationSound').value || 'meow';
+      if (!SOUND_CHOICES.includes(out.notificationSound)) out.notificationSound = 'meow';
+      out.angerDelaySec = Number($('angerDelaySec').value);
+      if (!Number.isFinite(out.angerDelaySec)) out.angerDelaySec = DEFAULTS.angerDelaySec;
+      for (const key of TOGGLES) {
+        const el = $(key);
+        if (el) out[key] = el.getAttribute('aria-checked') === 'true';
+      }
+      for (const key of NUMBERS) {
+        const el = $(key);
+        if (el) out[key] = Number(el.value) || DEFAULTS[key];
+      }
+      for (const key of HOURS) {
+        const el = $(key);
+        if (el) out[key] = Number(el.value);
+      }
+      return out;
+    }
+
+    function scheduleSave(immediate) {
+      if (!loaded) return;
+      clearTimeout(saveTimer);
+      const run = async () => {
+        const seq = ++saveSeq;
+        setStatus('saving', 'Menyimpan…');
+        try {
+          if (!invoke) throw new Error('Tauri tidak tersedia');
+          const saved = await invoke('save_settings', { settings: readForm() });
+          if (seq !== saveSeq) return;
+          // Rust menormalkan nilai (clamp). Tulis balik agar UI akurat.
+          fillForm(saved);
+          setStatus('saved', 'Tersimpan');
+          setTimeout(() => {
+            if (seq === saveSeq && statusEl.classList.contains('saved')) {
+              setStatus('', 'Pengaturan langsung diterapkan');
+            }
+          }, 2200);
+        } catch (err) {
+          if (seq !== saveSeq) return;
+          setStatus('error', 'Gagal menyimpan: ' + String(err && err.message ? err.message : err));
+        }
+      };
+      if (immediate) run();
+      else saveTimer = setTimeout(run, 420);
+    }
+
+    function setupHourSelects() {
+      for (const id of HOURS) {
+        const el = $(id);
+        if (!el) continue;
+        for (let h = 0; h <= 24; h++) {
+          const opt = document.createElement('option');
+          opt.value = String(h);
+          opt.textContent = String(h).padStart(2, '0') + ':00';
+          el.appendChild(opt);
+        }
+      }
+    }
+
+    // ---- Suara notifikasi kustom ----
+    function getStoredCustomSound() {
+      try {
+        return localStorage.getItem(CUSTOM_SOUND_KEY) || '';
+      } catch {
+        return '';
+      }
+    }
+
+    function updateCustomSoundRow() {
+      const row = $('custom-sound-row');
+      const select = $('notificationSound');
+      if (!row || !select) return;
+      const isCustom = select.value === 'custom';
+      row.hidden = !isCustom;
+      const nameEl = $('custom-sound-name');
+      if (!nameEl) return;
+      let name = '';
+      try { name = localStorage.getItem(CUSTOM_SOUND_NAME_KEY) || ''; } catch { /* abaikan */ }
+      if (name) {
+        nameEl.textContent = 'File: ' + name + ' • maks. 2 MB';
+      } else {
+        nameEl.textContent = 'Belum ada file. Pilih MP3, WAV, atau OGG (maks. 2 MB).';
+      }
+    }
+
+    let previewAudioCtx = null;
+
+    // Putar lewat fetch + Web Audio (bukan elemen <audio>): protokol aset
+    // Tauri tidak selalu memberi MIME audio yang diterima WebKit, tetapi
+    // fetch + decodeAudioData tetap bekerja. OGG dicoba dulu, lalu m4a
+    // sebagai fallback untuk WebKit/macOS yang tidak mendukung Vorbis.
+    async function decodeAndPlayPreview(src) {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) throw new Error('AudioContext tidak tersedia');
+      if (!previewAudioCtx) previewAudioCtx = new Ctx();
+      if (previewAudioCtx.state === 'suspended') await previewAudioCtx.resume();
+      const res = await fetch(src);
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const data = await res.arrayBuffer();
+      const buf = await new Promise((resolve, reject) => {
+        const maybe = previewAudioCtx.decodeAudioData(data, resolve, reject);
+        if (maybe && typeof maybe.then === 'function') maybe.then(resolve, reject);
+      });
+      const source = previewAudioCtx.createBufferSource();
+      source.buffer = buf;
+      source.connect(previewAudioCtx.destination);
+      source.start();
+    }
+
+    function previewNotificationSound() {
+      const choice = $('notificationSound').value;
+      if (choice === 'none') {
+        setStatus('', 'Suara notifikasi dimatikan');
+        return;
+      }
+      let sources = [];
+      if (choice === 'custom') {
+        const data = getStoredCustomSound();
+        if (!data) {
+          setStatus('error', 'Pilih file suara kustom dulu');
+          return;
+        }
+        sources = [data];
+      } else if (choice === 'slap') {
+        sources = ['./slap.mp3'];
+      } else {
+        sources = ['./' + choice + '.ogg', './' + choice + '.m4a'];
+      }
+      setStatus('', 'Memutar suara…');
+      (async () => {
+        let lastErr = null;
+        for (const src of sources) {
+          try {
+            await decodeAndPlayPreview(src);
+            setStatus('saved', 'Suara contoh diputar');
+            return;
+          } catch (err) {
+            lastErr = err;
+          }
+        }
+        const name = lastErr && lastErr.name ? ' (' + lastErr.name + ')' : '';
+        setStatus('error', 'Suara tidak bisa diputar' + name);
+      })();
+    }
+
+    function storeCustomSoundFile(file) {
+      if (!file) return;
+      if (file.size > MAX_CUSTOM_SOUND_BYTES) {
+        setStatus('error', 'File terlalu besar (maks. 2 MB)');
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = () => {
+        try {
+          localStorage.setItem(CUSTOM_SOUND_KEY, String(reader.result));
+          localStorage.setItem(CUSTOM_SOUND_NAME_KEY, file.name);
+        } catch (err) {
+          setStatus('error', 'Gagal menyimpan suara: memori penuh');
+          return;
+        }
+        const select = $('notificationSound');
+        if (select) select.value = 'custom';
+        updateCustomSoundRow();
+        setStatus('saved', 'Suara kustom disimpan');
+        scheduleSave(true);
+        previewNotificationSound();
+      };
+      reader.onerror = () => setStatus('error', 'Gagal membaca file suara');
+      reader.readAsDataURL(file);
+    }
+
+    function setupTabs() {
+      const buttons = Array.from(document.querySelectorAll('nav.tabs button'));
+      const panels = {
+        dasbor: $('tab-dasbor'),
+        umum: $('tab-umum'),
+        notifikasi: $('tab-notifikasi'),
+        pengingat: $('tab-pengingat'),
+      };
+      buttons.forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const tab = btn.dataset.tab;
+          buttons.forEach((b) => {
+            const on = b === btn;
+            b.classList.toggle('active', on);
+            b.setAttribute('aria-selected', on ? 'true' : 'false');
+          });
+          Object.entries(panels).forEach(([key, panel]) => {
+            if (panel) panel.hidden = key !== tab;
+          });
+          if (tab === 'dasbor') updateDashboard();
+        });
+      });
+    }
+
+    function setupControls() {
+      // Slider ukuran: preview live + simpan debounce.
+      const scale = $('scale');
+      scale.addEventListener('input', () => {
+        const v = Number(scale.value);
+        $('scale-value').textContent = Math.round(v * 100) + '%';
+        applyPreview(v);
+        scheduleSave(false);
+      });
+      scale.addEventListener('change', () => scheduleSave(true));
+
+      // Nama kucing: header ikut berubah saat mengetik, disimpan saat commit.
+      const nameInput = $('catName');
+      if (nameInput) {
+        nameInput.addEventListener('input', updateHeader);
+        nameInput.addEventListener('change', () => {
+          updateHeader();
+          scheduleSave(true);
+        });
+      }
+
+      // Ras kucing: pratinjau header + sprite langsung berganti.
+      const breedSelect = $('catBreed');
+      if (breedSelect) {
+        breedSelect.addEventListener('change', () => {
+          updateHeader();
+          applyPreview(Number($('scale').value) || 1);
+          scheduleSave(true);
+        });
+      }
+
+      // Slider jeda marah: badge + dasbor live, simpan debounce.
+      const anger = $('angerDelaySec');
+      if (anger) {
+        anger.addEventListener('input', () => {
+          const v = Number(anger.value);
+          current.angerDelaySec = Number.isFinite(v) ? v : DEFAULTS.angerDelaySec;
+          $('anger-delay-value').textContent = formatDelay(current.angerDelaySec);
+          updateDashboard();
+          scheduleSave(false);
+        });
+        anger.addEventListener('change', () => scheduleSave(true));
+      }
+
+      // Number inputs: simpan saat commit, bukan tiap karakter.
+      for (const key of NUMBERS) {
+        const el = $(key);
+        if (!el) continue;
+        el.addEventListener('change', () => scheduleSave(true));
+      }
+      for (const key of HOURS) {
+        const el = $(key);
+        if (!el) continue;
+        el.addEventListener('change', () => scheduleSave(true));
+      }
+
+      // Toggle: langsung simpan.
+      for (const key of TOGGLES) {
+        const el = $(key);
+        if (!el) continue;
+        el.addEventListener('click', () => {
+          const on = el.getAttribute('aria-checked') !== 'true';
+          el.setAttribute('aria-checked', on ? 'true' : 'false');
+          scheduleSave(true);
+        });
+      }
+
+      // Suara notifikasi: pilihan bawaan + file kustom (data URL di localStorage).
+      const soundSelect = $('notificationSound');
+      if (soundSelect) {
+        soundSelect.addEventListener('change', () => {
+          updateCustomSoundRow();
+          if (soundSelect.value === 'custom' && !getStoredCustomSound()) {
+            const fileInput = $('sound-file');
+            if (fileInput) fileInput.click();
+          }
+          scheduleSave(true);
+        });
+      }
+      const chooseSound = $('choose-sound');
+      if (chooseSound) {
+        chooseSound.addEventListener('click', () => {
+          const fileInput = $('sound-file');
+          if (fileInput) fileInput.click();
+        });
+      }
+      const soundFile = $('sound-file');
+      if (soundFile) {
+        soundFile.addEventListener('change', () => {
+          storeCustomSoundFile(soundFile.files && soundFile.files[0]);
+          soundFile.value = '';
+        });
+      }
+      const clearSound = $('clear-sound');
+      if (clearSound) {
+        clearSound.addEventListener('click', () => {
+          try {
+            localStorage.removeItem(CUSTOM_SOUND_KEY);
+            localStorage.removeItem(CUSTOM_SOUND_NAME_KEY);
+          } catch (err) { /* abaikan */ }
+          updateCustomSoundRow();
+          scheduleSave(true);
+          setStatus('', 'Suara kustom dihapus');
+        });
+      }
+      const testSound = $('test-sound');
+      if (testSound) testSound.addEventListener('click', previewNotificationSound);
+
+      $('reset-position').addEventListener('click', async () => {
+        try {
+          if (invoke) await invoke('reset_pet_position');
+          setStatus('saved', 'Kucing dikembalikan ke tengah layar');
+        } catch (err) {
+          setStatus('error', 'Gagal memindahkan kucing');
+        }
+      });
+
+      $('quit-app').addEventListener('click', async () => {
+        try {
+          if (invoke) await invoke('quit_app');
+        } catch (err) {
+          setStatus('error', 'Gagal keluar');
+        }
+      });
+
+      $('test-bubble').addEventListener('click', async () => {
+        const sec = Number($('notificationSec').value) || 8;
+        try {
+          await fetch('http://127.0.0.1:39876/notify', {
+            method: 'POST',
+            mode: 'no-cors',
+            body: JSON.stringify({
+              app: 'Comnyang',
+              title: 'Contoh notifikasi',
+              body: 'Bubble ini tampil selama ' + sec + ' detik. Atur durasinya di tab Notifikasi.',
+              type: 'test',
+            }),
+          });
+          setStatus('saved', 'Contoh notifikasi dikirim ke kucing');
+        } catch (err) {
+          setStatus('error', 'Kucing belum siap menerima notifikasi');
+        }
+      });
+
+      $('close-panel').addEventListener('click', async () => {
+        try {
+          if (invoke) await invoke('hide_settings');
+          else window.close();
+        } catch (err) { /* biarkan */ }
+      });
+
+      const windowClose = $('window-close');
+      if (windowClose) {
+        windowClose.addEventListener('click', async () => {
+          try {
+            if (invoke) await invoke('hide_settings');
+            else window.close();
+          } catch (err) { /* biarkan */ }
+        });
+      }
+
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          if (invoke) invoke('hide_settings').catch(() => {});
+        }
+      });
+    }
+
+    function setupBreedOptions() {
+      const select = $('catBreed');
+      if (!select) return;
+      const ids = Object.keys(BREEDS);
+      const list = ids.length ? ids : [BREED_FALLBACK];
+      select.innerHTML = '';
+      for (const id of list) {
+        const opt = document.createElement('option');
+        opt.value = id;
+        opt.textContent = breedName(id);
+        select.appendChild(opt);
+      }
+    }
+
+    function setupPreviewBreed() {
+      const img = $('preview');
+      if (!img) return;
+      img.onerror = () => {
+        img.onerror = null;
+        img.dataset.breed = 'cheese-cat';
+        img.src = './cat-sprite-sheets/cheese-cat-press-left.png';
+      };
+      updateHeader();
+    }
+
+    async function load() {
+      setupHourSelects();
+      setupBreedOptions();
+      setupTabs();
+      setupControls();
+      fillForm(DEFAULTS);
+      setupPreviewBreed();
+      startDashboard();
+      window.addEventListener('focus', updateDashboard);
+      try {
+        if (!invoke) throw new Error('Tauri tidak tersedia');
+        const s = await invoke('get_settings');
+        fillForm(s);
+        loaded = true;
+        setStatus('', 'Pengaturan langsung diterapkan');
+      } catch (err) {
+        loaded = true;
+        setStatus('error', 'Gagal memuat pengaturan: ' + String(err && err.message ? err.message : err));
+      }
+    }
+
+    load();
+  </script>
+</body>
+</html>

@@ -15,9 +15,33 @@ ctx.imageSmoothingEnabled = false;
 
 const W = c.width;   // 520
 const H = c.height;  // 360
-const WATER_DAILY_GOAL_ML = 2000;
-const WATER_DRINK_ML = 200;
 const WATER_STATE_KEY = 'pixelcat.water';
+const SETTINGS_KEY = 'pixelcat.settings';
+
+// Panel pengaturan menyimpan target/jam aktif di Rust; main.js juga
+// mencerminkannya ke localStorage supaya jendela ini (webview terpisah)
+// bisa membacanya tanpa invoke.
+function loadDisplaySettings() {
+  const fallback = {
+    waterGoalMl: 2000,
+    waterAmountMl: 200,
+    waterStartHour: 8,
+    waterEndHour: 23,
+  };
+  try {
+    const raw = localStorage.getItem(SETTINGS_KEY);
+    if (!raw) return fallback;
+    const s = JSON.parse(raw);
+    return {
+      waterGoalMl: Math.max(250, Number(s.waterGoalMl) || fallback.waterGoalMl),
+      waterAmountMl: Math.max(50, Number(s.waterAmountMl) || fallback.waterAmountMl),
+      waterStartHour: Math.max(0, Math.min(23, Number(s.waterStartHour) || 0)),
+      waterEndHour: Math.max(1, Math.min(24, Number(s.waterEndHour) || 24)),
+    };
+  } catch {
+    return fallback;
+  }
+}
 
 // ---- 黑色主题配色 ----
 const COL_BG = '#0a0a0c';        // 面板底色（黑）
@@ -68,17 +92,20 @@ function loadWaterState() {
 // 重绘整个面板。
 function draw() {
   const st = loadWaterState();
+  const settings = loadDisplaySettings();
+  const WATER_DAILY_GOAL_ML = settings.waterGoalMl;
+  const WATER_DRINK_ML = settings.waterAmountMl;
 
   rect(0, 0, W, H, COL_BG);
 
   // ---- 标题区（黑色系文字，水点用蓝）----
   rect(18, 10, 12, 12, COL_TEXT_BRIGHT);   // 像素角标（中性白）
   rect(22, 12, 4, 4, COL_WATER);           // 小水点（蓝）
-  txt('WATER LOG', 42, 16, 20, COL_TEXT_BRIGHT);
-  txt('今日喝水记录', 42, 42, 15, COL_TEXT);
+  txt('CATATAN MINUM', 42, 16, 20, COL_TEXT_BRIGHT);
+  txt('Catatan minum hari ini', 42, 42, 15, COL_TEXT);
 
   // ---- 今日总量（数字亮白，ml 灰色）----
-  txt('今日总量', 360, 18, 13, COL_TEXT);
+  txt('Total hari ini', 360, 18, 13, COL_TEXT);
   txt(String(st.drunkML), 360, 48, 26, COL_TEXT_BRIGHT);
   txt('ml', 442, 48, 14, COL_TEXT);
 
@@ -86,23 +113,26 @@ function draw() {
   const gx = 20, gy = 66, gw = W - 40, gh = 200;
   const x0 = gx + 22, y0 = gy + gh - 24;
   const maxMl = WATER_DAILY_GOAL_ML;
-  const X = (hour) => x0 + (hour - 8) / (22 - 8) * (gw - 42);
+  const startH = settings.waterStartHour;
+  const endH = Math.max(startH + 1, settings.waterEndHour);
+  const X = (hour) => x0 + (hour - startH) / (endH - startH) * (gw - 42);
   const Y = (ml) => y0 - (ml / maxMl) * (gh - 44);
 
-  // 纵轴网格 0/500/1000/1500/2000（深灰）
-  for (let v = 0; v <= maxMl; v += 500) {
+  // 纵轴网格：target/4，dibulatkan ke 250 ml supaya label tetap bulat.
+  const step = Math.max(250, Math.ceil(maxMl / 4 / 250) * 250);
+  for (let v = 0; v <= maxMl + 1; v += step) {
     const yy = Y(v);
     line(x0, yy, x0 + gw - 42, yy, COL_AXIS, 1);
     txt(String(v), x0 - 10, yy, 12, COL_TEXT_DIM, 'right');
   }
-  // 横轴小时 8/11/14/17/20/23（深灰）
-  for (let h = 8; h <= 22; h += 3) {
+  // 横轴：jam aktif, garis tiap 3 jam.
+  for (let h = startH; h <= endH; h += 3) {
     const xx = X(h);
     line(xx, gy + 14, xx, y0, COL_AXIS, 1);
     txt(String(h).padStart(2, '0') + ':00', xx, y0 + 17, 11, COL_TEXT_DIM, 'center');
   }
   txt('ml', x0 - 14, gy + 4, 11, COL_TEXT_DIM, 'right');
-  txt('TIME', gx + gw - 4, y0 + 17, 10, COL_TEXT_DIM, 'right');
+  txt('JAM', gx + gw - 4, y0 + 17, 10, COL_TEXT_DIM, 'right');
 
   // 累计阶梯点（水的部分 → 蓝色）
   const events = st.log.slice();
@@ -138,12 +168,12 @@ function draw() {
       rect(p.x - 3, p.y - 9, 3, 3, '#eefaff');
     }
   } else {
-    txt('今天还没喝水哦，点猫猫喝一杯吧', x0 + (gw - 42) / 2, (gy + y0) / 2, 16, COL_TEXT_DIM, 'center');
+    txt('Belum minum hari ini. Klik kucing untuk minum.', x0 + (gw - 42) / 2, (gy + y0) / 2, 16, COL_TEXT_DIM, 'center');
   }
 
   // ---- 底部记录列表（黑色系文字 + 蓝色小水点图标）----
   rect(20, H - 84, W - 40, 4, COL_AXIS);
-  txt('喝水记录 (ml)', 24, H - 66, 13, COL_TEXT);
+  txt('Catatan minum (ml)', 24, H - 66, 13, COL_TEXT);
   const cols = Math.max(1, Math.min(events.length, 10));
   const cw = (W - 48) / cols;
   for (let i = 0; i < cols; i++) {

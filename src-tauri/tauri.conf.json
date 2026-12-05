@@ -45,7 +45,7 @@
         "title": "",
         "url": "player.html",
         "width": 420,
-        "height": 560,
+        "height": 680,
         "resizable": true,
         "decorations": false,
         "transparent": true,
@@ -53,6 +53,23 @@
         "alwaysOnTop": true,
         "skipTaskbar": true,
         "visible": false
+      },
+      {
+        "label": "settings",
+        "title": "Pengaturan Comnyang",
+        "url": "settings.html",
+        "width": 540,
+        "height": 660,
+        "minWidth": 480,
+        "minHeight": 560,
+        "resizable": true,
+        "decorations": false,
+        "transparent": false,
+        "center": true,
+        "visible": false,
+        "skipTaskbar": true,
+        "alwaysOnTop": true,
+        "theme": "Dark"
       }
     ],
     "security": {

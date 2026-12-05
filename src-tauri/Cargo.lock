@@ -497,6 +497,7 @@ dependencies = [
 name = "comnyang"
 version = "0.1.0"
 dependencies = [
+ "gtk",
  "keytap",
  "objc2",
  "objc2-app-kit",
@@ -509,6 +510,7 @@ dependencies = [
  "tauri-plugin-opener",
  "windows-sys 0.59.0",
  "winreg 0.52.0",
+ "x11-dl",
 ]
 
 [[package]]
