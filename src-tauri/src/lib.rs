@@ -2399,6 +2399,20 @@ pub fn run() {
                 }
             }
 
+            // Linux: WebKitGTK memblokir audio sampai ada klik pertama.
+            // Kucing ini jarang diklik sebelum notifikasi datang, jadi
+            // izinkan autoplay agar meong pertama tetap berbunyi.
+            #[cfg(target_os = "linux")]
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.with_webview(|webview| {
+                    use webkit2gtk::{SettingsExt, WebViewExt};
+                    let view = webview.inner();
+                    if let Some(settings) = view.settings() {
+                        settings.set_media_playback_requires_user_gesture(false);
+                    }
+                });
+            }
+
             // Panel pengaturan: tombol close hanya menyembunyikan, bukan
             // mematikan aplikasi. Aplikasi keluar lewat menu "Keluar".
             if let Some(settings_window) = app.get_webview_window("settings") {
